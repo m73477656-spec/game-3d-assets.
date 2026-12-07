@@ -1,0 +1,70 @@
+name: Ground Grassland updater smoke test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - Tools/Windows/RUN_GROUND_SOIL.bat
+      - Tools/Blender/generate_ground_soil.py
+      - .github/workflows/test-ground-grassland-updater.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-updater:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Execute the updater embedded in the BAT
+        shell: pwsh
+        run: |
+          $batPath = Join-Path $env:GITHUB_WORKSPACE 'Tools/Windows/RUN_GROUND_SOIL.bat'
+          $generatorPath = Join-Path $env:GITHUB_WORKSPACE 'Tools/Blender/generate_ground_soil.py'
+          $batText = [IO.File]::ReadAllText($batPath)
+          $matches = [regex]::Matches($batText, '(?m)^powershell\.exe .*?-EncodedCommand\s+([A-Za-z0-9+/=]+)\s*$')
+
+          if ($matches.Count -ne 1) {
+            throw "Expected one PowerShell -EncodedCommand in BAT; found $($matches.Count)."
+          }
+
+          $env:GG_SCRIPT = Join-Path $env:RUNNER_TEMP 'GroundGrassland\generate_ground_soil.py'
+          $env:GG_TEMP_SCRIPT = Join-Path $env:RUNNER_TEMP 'GroundGrassland\generate_ground_soil.py.download'
+          New-Item -ItemType Directory -Force -Path (Split-Path $env:GG_SCRIPT) | Out-Null
+
+          $encodedCommand = $matches[0].Groups[1].Value
+          Write-Host "Running the exact updater payload extracted from RUN_GROUND_SOIL.bat..."
+          $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encodedCommand 2>&1
+          $exitCode = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+
+          if ($exitCode -ne 0) {
+            throw "Updater exited with code $exitCode."
+          }
+
+          if (-not (Test-Path -LiteralPath $env:GG_SCRIPT)) {
+            throw "Updater reported success but did not create the generator file."
+          }
+
+          $downloaded = [IO.File]::ReadAllText($env:GG_SCRIPT)
+          $expected = [IO.File]::ReadAllText($generatorPath)
+          $normalize = { param($s) [regex]::Replace($s, "\r\n?", "`n") }
+          if ((& $normalize $downloaded) -cne (& $normalize $expected)) {
+            throw "Downloaded generator does not exactly match the generator committed to this revision."
+          }
+
+          $versionMatch = [regex]::Match($downloaded, '(?m)^VERSION = "([0-9]+[.][0-9]+[.][0-9]+)"$')
+          if (-not $versionMatch.Success) {
+            throw "Downloaded file has no valid VERSION declaration."
+          }
+
+          $announced = ($output | Out-String)
+          if ($announced -notmatch [regex]::Escape("Latest generator downloaded: VERSION = $($versionMatch.Groups[1].Value)")) {
+            throw "Updater did not announce the exact downloaded version."
+          }
+
+          Write-Host "PASS: Downloaded version $($versionMatch.Groups[1].Value) matches the committed generator byte-for-byte (line endings normalized)."
