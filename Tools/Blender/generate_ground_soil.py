@@ -431,6 +431,40 @@ def make_test_tile(mat, grass_region, seed):
           str(grass_obj["grass_blade_count"] if grass_obj else 0))
     return obj, grass_obj
 
+
+def export_grassland_glb(folder, objects):
+    """Try exporting the ground tile and real grass cards for Godot."""
+    godot = folder/"Godot"
+    godot.mkdir(parents=True, exist_ok=True)
+    status = godot/"GLB_EXPORT_STATUS.txt"
+    try:
+        if not hasattr(bpy.ops, "export_scene") or not hasattr(bpy.ops.export_scene, "gltf"):
+            raise RuntimeError("glTF 2.0 exporter is not enabled in this Blender installation")
+        bpy.ops.object.select_all(action="DESELECT")
+        selected = [obj for obj in objects if obj is not None]
+        for obj in selected:
+            obj.select_set(True)
+        if selected:
+            bpy.context.view_layer.objects.active = selected[0]
+        target = godot/"Ground_Grassland.glb"
+        bpy.ops.export_scene.gltf(
+            filepath=str(target),
+            export_format="GLB",
+            use_selection=True
+        )
+        status.write_text("GLB export completed: Ground_Grassland.glb\n", encoding="utf-8")
+        print("[Ground Grassland] Godot GLB exported: " + str(target))
+        return True
+    except Exception as exc:
+        status.write_text(
+            "GLB export was skipped. The Blender project and PBR textures are still available.\n"
+            "Reason: " + str(exc) + "\n"
+            "Enable/install the Blender glTF 2.0 exporter, then export the two mesh objects.\n",
+            encoding="utf-8")
+        print("[Ground Grassland] WARNING: GLB export skipped: " + str(exc))
+        return False
+
+
 def write_godot(folder, suffix):
     godot = folder/"Godot"; godot.mkdir(parents=True, exist_ok=True)
     s = f"""[gd_resource type="StandardMaterial3D" load_steps=5 format=3]
@@ -507,13 +541,14 @@ def main():
     if args.resolution == 1024: godot_suffix = "1K"
     write_godot(output, godot_suffix)
     mat = build_material(maps)
-    make_test_tile(mat, fields["grass_region"], args.seed)
+    tile_obj, grass_obj = make_test_tile(mat, fields["grass_region"], args.seed)
     write_preview(output, fields)
     (output/"README_GENERATED.txt").write_text(
         f"Ground Grassland PBR Generator {VERSION}\nResolution: {args.resolution}\nTile: 2 x 2 m\n"
         "Maps: grass/soil Albedo, OpenGL Normal, Roughness, AO, ORM and 16-bit Height.\n"
         "Review Preview/Ground_Grassland_Tile_3x3.png and Preview/seam_report.json before production use.\n",
         encoding="utf-8")
+    glb_exported = export_grassland_glb(output, [tile_obj, grass_obj])
     if not args.skip_blend_save:
         blend = output/"Blender"/"Ground_Grassland.blend"
         blend.parent.mkdir(parents=True, exist_ok=True)
