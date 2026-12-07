@@ -1,9 +1,9 @@
 @echo off
 setlocal EnableExtensions
-title Ground Soil - Blender Generator
+title Ground Grassland - Blender Generator
 set "ROOT=%~dp0..\.."
 set "SCRIPT=%ROOT%\Tools\Blender\generate_ground_soil.py"
-set "OUTPUT=%ROOT%\Materials-Textures\Ground_Soil"
+set "OUTPUT=%ROOT%\Materials-Textures\Ground_Grassland"
 set "BLENDER_EXE="
 
 echo ============================================
@@ -75,7 +75,7 @@ echo.
 echo Result folder:
 echo "%OUTPUT%"
 echo.
-echo Open Preview\Soil_Tile_3x3.png to inspect the tiling.
+echo Open Preview\Grassland_Tile_3x3.png to inspect the tiling.
 echo ============================================
 echo.
 pause
