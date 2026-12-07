@@ -1,6 +1,6 @@
 # Ground Soil PBR Generator
 
-**Version:** 1.2.0  
+**Version:** 1.2.1  
 **Requires:** Blender 4.2+ (including Blender 5.x) with NumPy from the official Blender build.  
 **Default output:** Materials-Textures/Ground_Soil/
 
@@ -31,6 +31,6 @@ Supported master sizes: 1024, 2048, 4096. Use 2K first; 4K may require several G
 - 3 x 3 tiled preview and seam diagnostics JSON.
 
 ## Technical note
-PNG maps are written directly with a small standard-library PNG writer, avoiding Blender image-save properties that differ between API versions. AO is a restrained texture-space cavity estimate, not ray-traced ambient occlusion from geometry. Review the 3 x 3 preview under actual game lighting before production use.
+PNG maps are written directly with a small standard-library PNG writer. The OpenEXR image buffer is explicitly RGBA (four floats per pixel) for Blender 5.x compatibility. AO is a restrained texture-space cavity estimate, not ray-traced ambient occlusion from geometry. Review the 3 x 3 preview under actual game lighting before production use.
 
 For Godot, copy the generated `Materials-Textures/Ground_Soil` directory into the project preserving that path. The .tres resource expects textures under `res://Materials-Textures/Ground_Soil/`.
