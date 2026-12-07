@@ -75,7 +75,7 @@ echo.
 echo Result folder:
 echo "%OUTPUT%"
 echo.
-echo Open Preview\Grassland_Tile_3x3.png to inspect the tiling.
+echo Open Preview\Ground_Grassland_Tile_3x3.png to inspect the tiling.
 echo ============================================
 echo.
 pause
