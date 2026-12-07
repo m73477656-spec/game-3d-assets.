@@ -11,7 +11,7 @@ Run:
 Requires NumPy bundled with the official Blender distribution.
 """
 from __future__ import annotations
-import argparse, binascii, json, struct, sys, time, traceback, zlib
+import argparse, binascii, json, struct, sys, time, traceback, webbrowser, zlib
 from pathlib import Path
 
 try:
@@ -23,7 +23,7 @@ try:
 except Exception as exc:
     raise SystemExit("NumPy is unavailable. Use an official Blender 4.2+ build with NumPy.") from exc
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 COLLECTION_NAME = "GROUND_GRASSLAND_GENERATOR"
 MATERIAL_NAME = "M_Ground_Grassland"
 TILE_SIZE_METERS = 2.0
@@ -35,6 +35,7 @@ def parse_args():
     p.add_argument("--resolution", type=int, default=2048, choices=(1024, 2048, 4096))
     p.add_argument("--seed", type=int, default=731942)
     p.add_argument("--skip-blend-save", action="store_true")
+    p.add_argument("--no-open-preview", action="store_true", help="Do not open the local HTML preview after generation")
     return p.parse_args(argv)
 
 def smoothstep(t):
@@ -87,13 +88,13 @@ def build_fields(size, seed):
     patch = (.50*periodic_noise(size, 8, rng) +
              .32*periodic_noise(size, 23, rng) +
              .18*periodic_noise(size, 61, rng))
-    grass_region = smoothstep(np.clip((patch - .29) / .48, 0.0, 1.0))
-    grass_region = np.clip(grass_region * (.88 + fine*.22), 0.0, 1.0)
+    grass_region = smoothstep(np.clip((patch - .18) / .55, 0.0, 1.0))
+    grass_region = np.clip(grass_region * (1.00 + fine*.16), 0.0, 1.0)
     moss = np.empty_like(albedo)
-    moss[..., 0] = .052 + macro*.018 + fine*.010
-    moss[..., 1] = .135 + macro*.045 + fine*.030
-    moss[..., 2] = .026 + fine*.018
-    base_blend = np.clip(grass_region*.52, 0.0, .58)[..., None]
+    moss[..., 0] = .030 + macro*.018 + fine*.010
+    moss[..., 1] = .205 + macro*.060 + fine*.035
+    moss[..., 2] = .018 + fine*.016
+    base_blend = np.clip(grass_region*.82, 0.0, .88)[..., None]
     albedo = albedo*(1.0-base_blend) + moss*base_blend
 
     # Tiny mineral grains and pebbly flecks remain visible through the grass.
@@ -105,14 +106,14 @@ def build_fields(size, seed):
     # Each blade is periodically copied across image borders.
     blade_mask = np.zeros((size, size), dtype=np.float32)
     palette = np.array([
-        [.030, .095, .020],  # deep shade
-        [.045, .155, .028],  # forest green
-        [.075, .225, .040],  # fresh green
-        [.125, .285, .060],  # sunlit tips
-        [.145, .185, .040],  # olive blades
-        [.205, .205, .065],  # a few dry blades
+        [.025, .105, .015],  # deep shade
+        [.035, .180, .018],  # forest green
+        [.055, .290, .030],  # fresh green
+        [.130, .400, .055],  # sunlit tips
+        [.120, .240, .030],  # olive blades
+        [.230, .250, .070],  # a few dry blades
     ], dtype=np.float32)
-    blade_count = max(1800, int((size/2048.0)**2 * 7800))
+    blade_count = max(2500, int((size/2048.0)**2 * 18000))
     for blade_index in range(blade_count):
         bx = float(rng.uniform(0, size))
         by = float(rng.uniform(0, size))
@@ -121,11 +122,11 @@ def build_fields(size, seed):
         if rng.random() > (0.035 + .965*local_grass):
             continue
 
-        length = float(rng.uniform(size*.006, size*.019))
+        length = float(rng.uniform(size*.009, size*.030))
         angle = float(rng.uniform(0.0, 2.0*np.pi))
         dx, dy = np.cos(angle), np.sin(angle)
         curve = float(rng.uniform(-1.0, 1.0) * length * .12)
-        width = float(rng.uniform(1.2, 2.6))
+        width = float(rng.uniform(1.3, 3.0))
         ex, ey = bx + dx*length, by + dy*length
         min_x, max_x = min(bx, ex)-width-2, max(bx, ex)+width+2
         min_y, max_y = min(by, ey)-width-2, max(by, ey)+width+2
@@ -302,17 +303,17 @@ def build_material(maps):
     links.new(no.outputs["Color"], nm.inputs["Color"])
     links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
     bsdf.inputs["Metallic"].default_value = 0.0
-    mat.diffuse_color = (.30,.19,.11,1)
+    mat.diffuse_color = (.10,.24,.04,1)
     return mat
 
 def make_grass_materials():
     palette = [
-        ("M_Grass_Deep_Green", (.022, .085, .018)),
-        ("M_Grass_Forest_Green", (.035, .145, .025)),
-        ("M_Grass_Fresh_Green", (.070, .235, .040)),
-        ("M_Grass_Sunlit_Tips", (.135, .315, .065)),
-        ("M_Grass_Olive", (.135, .175, .038)),
-        ("M_Grass_Dry_Straw", (.205, .190, .060)),
+        ("M_Grass_Deep_Green", (.020, .105, .014)),
+        ("M_Grass_Forest_Green", (.030, .190, .018)),
+        ("M_Grass_Fresh_Green", (.060, .310, .030)),
+        ("M_Grass_Sunlit_Tips", (.150, .460, .060)),
+        ("M_Grass_Olive", (.150, .250, .030)),
+        ("M_Grass_Dry_Straw", (.260, .270, .075)),
     ]
     materials = []
     for name, color in palette:
@@ -336,7 +337,7 @@ def make_grass_blade_mesh(collection, grass_region, seed):
     segments = 4
 
     # Curved ribbon blades, with a tapered tip and two-sided polygons.
-    for _ in range(1900):
+    for _ in range(3400):
         cx = float(rng.uniform(-.985, .985))
         cy = float(rng.uniform(-.985, .985))
         ix = int(np.clip((cx+1.0)*.5*(wmap-1), 0, wmap-1))
@@ -353,8 +354,8 @@ def make_grass_blade_mesh(collection, grass_region, seed):
             angle = float(rng.uniform(0.0, 2.0*np.pi))
             dx, dy = np.cos(angle), np.sin(angle)
             perp_x, perp_y = -dy, dx
-            height = float(rng.uniform(.030, .088))
-            width = float(rng.uniform(.0028, .0065))
+            height = float(rng.uniform(.040, .105))
+            width = float(rng.uniform(.0030, .0058))
             lean = height * float(rng.uniform(.14, .50))
             curve = float(rng.uniform(-.018, .018))
             base_z = float(rng.uniform(.0015, .0040))
@@ -419,7 +420,7 @@ def make_pebble_mesh(collection, grass_region, seed):
         materials.append(mat)
 
     # Sparse small faceted stones, preferentially placed in exposed soil patches.
-    for _ in range(310):
+    for _ in range(430):
         x = float(rng.uniform(-.99, .99))
         y = float(rng.uniform(-.99, .99))
         ix = int(np.clip((x+1.0)*.5*(wmap-1), 0, wmap-1))
@@ -578,16 +579,61 @@ uv1_scale = Vector3(1, 1, 1)
 """
     (godot/"M_Ground_Grassland.tres").write_text(s, encoding="utf-8")
 
-def write_preview(folder, fields):
+def write_preview(folder, fields, suffix):
     preview = folder/"Preview"; preview.mkdir(parents=True, exist_ok=True)
     step = max(1, fields["albedo"].shape[0] // 512)
     sample = fields["albedo"][::step, ::step, :]
     tiled = np.tile(sample, (3,3,1))
     write_png(preview/"Ground_Grassland_Tile_3x3.png", tiled, bit_depth=8, srgb_encode=True)
+
+    # A local HTML material board lets the user inspect each generation
+    # without hunting through folders or downloading another ZIP.
+    cards = [
+        ("3x3 repeat preview", "Ground_Grassland_Tile_3x3.png", "Large"),
+        ("Albedo / base color", f"../Textures/{suffix}/Grassland_Albedo_{suffix}.png", "Large"),
+        ("Normal (OpenGL)", f"../Textures/{suffix}/Grassland_Normal_GL_{suffix}.png", "Small"),
+        ("Roughness", f"../Textures/{suffix}/Grassland_Roughness_{suffix}.png", "Small"),
+        ("Ambient occlusion", f"../Textures/{suffix}/Grassland_AO_{suffix}.png", "Small"),
+        ("Height · 16 bit", f"../Textures/{suffix}/Grassland_Height_{suffix}.png", "Small"),
+    ]
+    card_html = []
+    for label, src, size_class in cards:
+        card_html.append(
+            '<article class="card ' + size_class.lower() + '"><h2>' + label +
+            '</h2><img loading="lazy" src="' + src + '" alt="' + label +
+            '"></article>'
+        )
+    html = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ground Grassland · Material Preview</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,Segoe UI,Arial,sans-serif;background:#111713;color:#edf4ee}
+body{margin:0;padding:28px;max-width:1280px;margin-inline:auto}
+h1{font-size:clamp(24px,4vw,36px);margin:0 0 8px}
+p{color:#b4c3b6;line-height:1.55}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;margin-top:22px}
+.card{background:#1b251e;border:1px solid #35443a;border-radius:12px;padding:12px;min-width:0}
+.card.large{grid-column:span 2}
+.card h2{font-size:14px;font-weight:600;margin:0 0 10px;color:#d9e7da}
+.card img{width:100%;height:auto;display:block;border-radius:7px;background:#0d110e;image-rendering:auto}
+.note{font-size:12px;color:#91a493;margin-top:20px}
+@media(max-width:620px){body{padding:16px}.card.large{grid-column:span 1}}
+</style></head>
+<body>
+<h1>Ground Grassland · Material Preview</h1>
+<p>Generated locally. Refresh this page after another run to view the newest maps.</p>
+<div class="grid">__CARDS__</div>
+<p class="note">PBR maps are texture previews. Actual raised grass blades and stones are in the Blender project and optional Godot GLB.</p>
+</body></html>"""
+    html = html.replace("__CARDS__", "\n".join(card_html))
+    page = preview/"index.html"
+    page.write_text(html, encoding="utf-8")
+
     a = fields["albedo"]
     report = {
         "generator_version": VERSION, "resolution": int(a.shape[0]), "tile_size_m": TILE_SIZE_METERS,
-        "method": "periodic soil noise, moss/grass patches, tapered blade strokes and 3D grass blade mesh",
+        "method": "periodic grass-and-soil fields, tapered blade strokes and 3D curved grass blade mesh",
         "continuity_check": {
             "periodic_lattice_wrap": True,
             "edge_pixel_mean_abs_delta_albedo": float(np.abs(a[:,0,:]-a[:,-1,:]).mean()),
@@ -602,6 +648,16 @@ def write_preview(folder, fields):
                         "Visual seam approval requires reviewing the 3x3 preview in the target renderer."]
     }
     (preview/"seam_report.json").write_text(json.dumps(report,indent=2), encoding="utf-8")
+    return page
+
+def open_preview_page(page):
+    try:
+        webbrowser.open(page.resolve().as_uri(), new=2)
+        print("[Ground Grassland] Preview opened in your default browser: " + str(page))
+    except Exception as exc:
+        print("[Ground Grassland] Could not open browser automatically: " + str(exc))
+        print("[Ground Grassland] Open this page manually: " + str(page))
+
 
 def main():
     args = parse_args()
@@ -630,7 +686,7 @@ def main():
     write_godot(output, godot_suffix)
     mat = build_material(maps)
     tile_obj, grass_obj, pebble_obj = make_test_tile(mat, fields["grass_region"], args.seed)
-    write_preview(output, fields)
+    preview_page = write_preview(output, fields, suffix)
     (output/"README_GENERATED.txt").write_text(
         f"Ground Grassland PBR Generator {VERSION}\nResolution: {args.resolution}\nGLB export: {glb_exported}\nTile: 2 x 2 m\n"
         "Maps: grass/soil Albedo, OpenGL Normal, Roughness, AO, ORM and 16-bit Height.\n"
