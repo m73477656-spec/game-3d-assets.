@@ -53,11 +53,19 @@ echo.
 echo The Blender application window should open now.
 echo Do not close Blender while the material is being generated.
 echo.
+if exist "%OUTPUT%\GENERATION_OK.txt" del "%OUTPUT%\GENERATION_OK.txt"
+if exist "%OUTPUT%\GENERATION_FAILED.txt" del "%OUTPUT%\GENERATION_FAILED.txt"
 "%BLENDER_EXE%" --factory-startup --python "%SCRIPT%" -- --output "%OUTPUT%" --resolution 2048
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (
   echo.
   echo Blender exited with error code %RC%.
+  goto finish_error
+)
+if not exist "%OUTPUT%\GENERATION_OK.txt" (
+  echo.
+  echo ERROR: Blender ended without a success marker. The script likely failed.
+  if exist "%OUTPUT%\GENERATION_FAILED.txt" type "%OUTPUT%\GENERATION_FAILED.txt"
   goto finish_error
 )
 echo.
