@@ -23,7 +23,7 @@ try:
 except Exception as exc:
     raise SystemExit("NumPy is unavailable. Use an official Blender 4.2+ build with NumPy.") from exc
 
-VERSION = "2.4.1"
+VERSION = "2.4.2"
 COLLECTION_NAME = "GROUND_GRASSLAND_GENERATOR"
 MATERIAL_NAME = "M_Ground_Grassland"
 TILE_SIZE_METERS = 2.0
