@@ -7,7 +7,7 @@ set "OUTPUT=%ROOT%\Materials-Textures\Ground_Grassland"
 set "BLENDER_EXE="
 
 echo ============================================
-echo          GROUND SOIL TEXTURE GENERATOR
+echo          GROUND GRASSLAND TEXTURE GENERATOR
 echo ============================================
 echo.
 echo Checking files...
