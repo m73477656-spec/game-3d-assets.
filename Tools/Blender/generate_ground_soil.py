@@ -109,7 +109,7 @@ def downsample2(a):
 
 def save_image(name, array, path, color_space="Non-Color", fmt="PNG", depth="8"):
     h,w = array.shape[:2]
-    img = bpy.data.images.new(name, width=w, height=h, alpha=False, float_buffer=(fmt=="OPEN_EXR"))
+    img = bpy.data.images.new(name, width=w, height=h, alpha=True, float_buffer=(fmt=="OPEN_EXR"))
     try: img.colorspace_settings.name = color_space
     except Exception: pass
     img.filepath_raw = str(path)
@@ -121,7 +121,11 @@ def save_image(name, array, path, color_space="Non-Color", fmt="PNG", depth="8")
         img.color_mode = "BW"
         img.color_depth = "32"
     pixels = np.flipud(array).astype(np.float32, copy=False)
-    img.pixels.foreach_set(pixels.reshape(-1))
+    if pixels.ndim == 2:
+        pixels = np.repeat(pixels[..., None], 3, axis=2)
+    rgba = np.ones((h, w, 4), dtype=np.float32)
+    rgba[..., :3] = pixels
+    img.pixels.foreach_set(rgba.reshape(-1))
     img.save()
     return img
 
@@ -134,7 +138,7 @@ def save_map_set(folder, suffix, f):
     maps["ao"] = save_image("Soil_AO_"+suffix, f["ao"], folder/f"Soil_AO_{suffix}.png")
     maps["orm"] = save_image("Soil_ORM_"+suffix, f["orm"], folder/f"Soil_ORM_{suffix}.png")
     maps["height"] = save_image("Soil_Height_"+suffix, f["height"], folder/f"Soil_Height_{suffix}.png", depth="16")
-    if suffix == "2K":
+    if suffix in ("2K", "4K"):
         save_image("Soil_Height_Master", f["height"], folder/"Soil_Height_Master.exr", fmt="OPEN_EXR")
     return maps
 
@@ -210,7 +214,9 @@ uv1_scale = Vector3(1, 1, 1)
 
 def write_preview(folder, fields):
     preview = folder/"Preview"; preview.mkdir(parents=True, exist_ok=True)
-    tiled = np.tile(fields["albedo"], (3,3,1))
+    step = max(1, fields["albedo"].shape[0] // 512)
+    sample = fields["albedo"][::step, ::step, :]
+    tiled = np.tile(sample, (3,3,1))
     img = save_image("Soil_Tile_3x3_Preview", tiled, preview/"Soil_Tile_3x3.png", "sRGB")
     bpy.data.images.remove(img)
     a = fields["albedo"]
@@ -261,6 +267,7 @@ def main():
     if not args.skip_blend_save:
         blend = output/"Blender"/"Ground_Soil.blend"
         blend.parent.mkdir(parents=True, exist_ok=True)
+        bpy.ops.file.pack_all()
         bpy.ops.wm.save_as_mainfile(filepath=str(blend))
     print(f"[Ground Soil] Done in {time.time()-started:.1f}s. Output: {output}")
 
