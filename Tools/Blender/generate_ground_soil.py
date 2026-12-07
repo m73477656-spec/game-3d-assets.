@@ -330,11 +330,12 @@ def make_grass_materials():
 def make_grass_blade_mesh(collection, grass_region, seed):
     rng = np.random.default_rng(seed + 1907)
     hmap, wmap = grass_region.shape
-    verts, faces, material_ids = [], [], []
+    verts, faces, face_material_ids = [], [], []
     weights = np.array([.12, .25, .29, .13, .15, .06], dtype=np.float64)
     blade_materials = make_grass_materials()
+    segments = 4
 
-    # Each tuft contains several independently oriented low-poly blades.
+    # Curved ribbon blades, with a tapered tip and two-sided polygons.
     for _ in range(1900):
         cx = float(rng.uniform(-.985, .985))
         cy = float(rng.uniform(-.985, .985))
@@ -351,40 +352,122 @@ def make_grass_blade_mesh(collection, grass_region, seed):
             by = float(np.clip(by, -1.02, 1.02))
             angle = float(rng.uniform(0.0, 2.0*np.pi))
             dx, dy = np.cos(angle), np.sin(angle)
-            height = float(rng.uniform(.028, .082))
-            width = float(rng.uniform(.0028, .0065))
-            lean = height * float(rng.uniform(.14, .48))
-            curve = float(rng.uniform(-.018, .018))
             perp_x, perp_y = -dy, dx
+            height = float(rng.uniform(.030, .088))
+            width = float(rng.uniform(.0028, .0065))
+            lean = height * float(rng.uniform(.14, .50))
+            curve = float(rng.uniform(-.018, .018))
             base_z = float(rng.uniform(.0015, .0040))
-            base_left = (bx-perp_x*width*.5, by-perp_y*width*.5, base_z)
-            base_right = (bx+perp_x*width*.5, by+perp_y*width*.5, base_z)
-            tip = (bx+dx*lean+perp_x*curve,
-                   by+dy*lean+perp_y*curve,
-                   base_z+height)
-            first = len(verts)
-            verts.extend((base_left, base_right, tip))
-            faces.append((first, first+1, first+2))
-            faces.append((first+2, first+1, first))
-            material_ids.append(int(rng.choice(len(blade_materials), p=weights)))
+
+            left_ids, right_ids = [], []
+            for segment in range(segments+1):
+                t = segment/segments
+                center_x = bx + dx*lean*t*t + perp_x*curve*np.sin(np.pi*t)
+                center_y = by + dy*lean*t*t + perp_y*curve*np.sin(np.pi*t)
+                width_t = width*((1.0-t)**.82) + .00018
+                z = base_z + height*t
+                left_ids.append(len(verts))
+                verts.append((center_x-perp_x*width_t*.5,
+                              center_y-perp_y*width_t*.5, z))
+                right_ids.append(len(verts))
+                verts.append((center_x+perp_x*width_t*.5,
+                              center_y+perp_y*width_t*.5, z))
+
+            material_id = int(rng.choice(len(blade_materials), p=weights))
+            for segment in range(segments):
+                quad = (left_ids[segment], right_ids[segment],
+                        right_ids[segment+1], left_ids[segment+1])
+                faces.append(quad)
+                faces.append(tuple(reversed(quad)))
+                face_material_ids.extend((material_id, material_id))
 
     if not verts:
         return None, blade_materials
     mesh = bpy.data.meshes.new("Grass_Blade_Clumps_Mesh")
     mesh.from_pydata(verts, [], faces)
-    mesh.materials.clear()
     for mat in blade_materials:
         mesh.materials.append(mat)
     mesh.update()
-    for blade_index, material_id in enumerate(material_ids):
-        mesh.polygons[blade_index*2].material_index = material_id
-        mesh.polygons[blade_index*2+1].material_index = material_id
+    for poly, material_id in zip(mesh.polygons, face_material_ids):
+        poly.material_index = material_id
     obj = bpy.data.objects.new("Grass_Blade_Clumps_3D", mesh)
     collection.objects.link(obj)
-    obj["grass_blade_count"] = len(material_ids)
+    obj["grass_blade_count"] = len(face_material_ids)//(segments*2)
     obj["tile_size_m"] = TILE_SIZE_METERS
-    obj["purpose"] = "Illustrative 3D grass layer for close-up preview and export/scattering"
+    obj["purpose"] = "Curved low-poly 3D grass blades for close-up preview and export"
     return obj, blade_materials
+
+def make_pebble_mesh(collection, grass_region, seed):
+    rng = np.random.default_rng(seed + 4211)
+    hmap, wmap = grass_region.shape
+    verts, faces, material_ids = [], [], []
+    palette = [
+        ("M_Pebble_Warm_Gray", (.19, .17, .135)),
+        ("M_Pebble_Sandstone", (.24, .205, .15)),
+        ("M_Pebble_Dark_Slate", (.105, .105, .095)),
+    ]
+    materials = []
+    for name, color in palette:
+        mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if bsdf:
+            bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+            bsdf.inputs["Roughness"].default_value = .9
+            bsdf.inputs["Metallic"].default_value = 0.0
+        mat.diffuse_color = (*color, 1.0)
+        materials.append(mat)
+
+    # Sparse small faceted stones, preferentially placed in exposed soil patches.
+    for _ in range(310):
+        x = float(rng.uniform(-.99, .99))
+        y = float(rng.uniform(-.99, .99))
+        ix = int(np.clip((x+1.0)*.5*(wmap-1), 0, wmap-1))
+        iy = int(np.clip((y+1.0)*.5*(hmap-1), 0, hmap-1))
+        grass = float(grass_region[iy, ix])
+        if rng.random() > (.035 + .80*(1.0-grass)):
+            continue
+        radius_x = float(rng.uniform(.006, .019))
+        radius_y = radius_x*float(rng.uniform(.58, 1.28))
+        height = float(rng.uniform(.003, .010))
+        base_z = .001
+        rotation = float(rng.uniform(0.0, 2*np.pi))
+        ring_count = 6
+        bottom_id = len(verts)
+        verts.append((x, y, base_z))
+        ring_ids = []
+        for j in range(ring_count):
+            a = rotation + 2*np.pi*j/ring_count
+            jitter = float(rng.uniform(.78, 1.18))
+            ring_ids.append(len(verts))
+            verts.append((x+np.cos(a)*radius_x*jitter,
+                          y+np.sin(a)*radius_y*jitter,
+                          base_z+height*float(rng.uniform(.22, .58))))
+        top_id = len(verts)
+        verts.append((x+float(rng.uniform(-.002,.002)),
+                      y+float(rng.uniform(-.002,.002)),
+                      base_z+height))
+        mat_id = int(rng.integers(0, len(materials)))
+        for j in range(ring_count):
+            nxt = (j+1)%ring_count
+            faces.append((bottom_id, ring_ids[nxt], ring_ids[j]))
+            material_ids.append(mat_id)
+            faces.append((top_id, ring_ids[j], ring_ids[nxt]))
+            material_ids.append(mat_id)
+
+    if not faces:
+        return None
+    mesh = bpy.data.meshes.new("Small_Pebbles_Mesh")
+    mesh.from_pydata(verts, [], faces)
+    for mat in materials:
+        mesh.materials.append(mat)
+    mesh.update()
+    for poly, material_id in zip(mesh.polygons, material_ids):
+        poly.material_index = material_id
+    obj = bpy.data.objects.new("Small_Pebbles_3D", mesh)
+    collection.objects.link(obj)
+    obj["pebble_count"] = len(material_ids)//(ring_count*2)
+    return obj
 
 def make_test_tile(mat, grass_region, seed):
     old = bpy.data.collections.get(COLLECTION_NAME)
@@ -415,10 +498,13 @@ def make_test_tile(mat, grass_region, seed):
     obj.data.materials.append(mat)
     obj["tile_size_m"] = TILE_SIZE_METERS
     grass_obj, grass_mats = make_grass_blade_mesh(coll, grass_region, seed)
+    pebble_obj = make_pebble_mesh(coll, grass_region, seed)
 
     obj.select_set(True)
     if grass_obj:
         grass_obj.select_set(True)
+    if pebble_obj:
+        pebble_obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     for screen in bpy.data.screens:
         for area in screen.areas:
@@ -429,7 +515,9 @@ def make_test_tile(mat, grass_region, seed):
                 space.shading.type = "MATERIAL"
     print("[Ground Grassland] 3D grass blades created: " +
           str(grass_obj["grass_blade_count"] if grass_obj else 0))
-    return obj, grass_obj
+    print("[Ground Grassland] 3D pebbles created: " +
+          str(pebble_obj["pebble_count"] if pebble_obj else 0))
+    return obj, grass_obj, pebble_obj
 
 
 def export_grassland_glb(folder, objects):
@@ -541,14 +629,14 @@ def main():
     if args.resolution == 1024: godot_suffix = "1K"
     write_godot(output, godot_suffix)
     mat = build_material(maps)
-    tile_obj, grass_obj = make_test_tile(mat, fields["grass_region"], args.seed)
+    tile_obj, grass_obj, pebble_obj = make_test_tile(mat, fields["grass_region"], args.seed)
     write_preview(output, fields)
     (output/"README_GENERATED.txt").write_text(
         f"Ground Grassland PBR Generator {VERSION}\nResolution: {args.resolution}\nTile: 2 x 2 m\n"
         "Maps: grass/soil Albedo, OpenGL Normal, Roughness, AO, ORM and 16-bit Height.\n"
         "Review Preview/Ground_Grassland_Tile_3x3.png and Preview/seam_report.json before production use.\n",
         encoding="utf-8")
-    glb_exported = export_grassland_glb(output, [tile_obj, grass_obj])
+    glb_exported = export_grassland_glb(output, [tile_obj, grass_obj, pebble_obj])
     if not args.skip_blend_save:
         blend = output/"Blender"/"Ground_Grassland.blend"
         blend.parent.mkdir(parents=True, exist_ok=True)
