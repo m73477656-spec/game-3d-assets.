@@ -23,7 +23,7 @@ try:
 except Exception as exc:
     raise SystemExit("NumPy is unavailable. Use an official Blender 4.2+ build with NumPy.") from exc
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 COLLECTION_NAME = "GROUND_GRASSLAND_GENERATOR"
 MATERIAL_NAME = "M_Ground_Grassland"
 TILE_SIZE_METERS = 2.0
@@ -70,31 +70,40 @@ def build_fields(size, seed):
     fine = periodic_noise(size, 112, rng)
     grain = periodic_noise(size, 280, rng)
     micro = periodic_noise(size, 720, rng)
+    # Fine mineral and soil-pore noise adds a grounded, natural surface grain.
+    soil_fine = periodic_noise(size, 430, rng)
+    soil_grain = periodic_noise(size, 1350, rng)
 
-    height = .33*macro + .25*mid + .19*clump + .13*fine + .07*grain + .03*micro
+    height = (.31*macro + .24*mid + .18*clump + .13*fine +
+              .075*grain + .035*micro + .020*soil_fine + .010*soil_grain)
     height = np.clip(.43 + (normalize01(height) - .5)*.34, 0, 1).astype(np.float32)
 
     variation = ((macro-.5)*.095 + (mid-.5)*.075 + (clump-.5)*.055 +
                  (fine-.5)*.028 + (grain-.5)*.018)
     flecks = np.clip((grain-.70)*2.0, 0, 1)
     dark_grit = np.clip((micro-.76)*2.6, 0, 1)
+    soil_pores = (soil_fine-.5)*.024 + (soil_grain-.5)*.012
+    mineral_specks = np.clip((soil_grain-.72)*3.0, 0.0, .30)
     albedo = np.empty((size, size, 3), dtype=np.float32)
-    albedo[..., 0] = .295 + variation*1.08 + flecks*.018 - dark_grit*.010
-    albedo[..., 1] = .188 + variation*.82 + flecks*.010 - dark_grit*.008
-    albedo[..., 2] = .112 + variation*.60 + flecks*.004 - dark_grit*.006
+    # Slightly varied warm earth: fine pores, grains and low-contrast color mottling.
+    albedo[..., 0] = .282 + variation*1.02 + soil_pores + flecks*.016 - dark_grit*.013
+    albedo[..., 1] = .174 + variation*.84 + soil_pores*.72 + flecks*.009 - dark_grit*.010
+    albedo[..., 2] = .103 + variation*.64 + soil_pores*.48 + flecks*.004 - dark_grit*.008
+    mineral_rgb = np.array([.225, .198, .155], dtype=np.float32)
+    albedo = albedo*(1.0-mineral_specks[..., None]*.16) + mineral_rgb*(mineral_specks[..., None]*.16)
     np.clip(albedo, .025, .85, out=albedo)
 
     # Irregular moss/grass patches: all fields wrap, so the ground texture tiles.
     patch = (.50*periodic_noise(size, 8, rng) +
              .32*periodic_noise(size, 23, rng) +
              .18*periodic_noise(size, 61, rng))
-    grass_region = smoothstep(np.clip((patch - .14) / .52, 0.0, 1.0))
-    grass_region = np.clip(grass_region * (1.02 + fine*.22), 0.0, 1.0)
+    grass_region = smoothstep(np.clip((patch - .17) / .54, 0.0, 1.0))
+    grass_region = np.clip(grass_region * (1.00 + fine*.18), 0.0, 1.0)
     moss = np.empty_like(albedo)
-    moss[..., 0] = .030 + macro*.018 + fine*.010
-    moss[..., 1] = .205 + macro*.060 + fine*.035
-    moss[..., 2] = .018 + fine*.016
-    base_blend = np.clip(grass_region*.86, 0.0, .92)[..., None]
+    moss[..., 0] = .027 + macro*.018 + fine*.009 + soil_fine*.003
+    moss[..., 1] = .178 + macro*.057 + fine*.040 + soil_fine*.012 + soil_grain*.006
+    moss[..., 2] = .015 + fine*.013 + soil_grain*.003
+    base_blend = np.clip(grass_region*.83, 0.0, .90)[..., None]
     albedo = albedo*(1.0-base_blend) + moss*base_blend
 
     # Tiny mineral grains and pebbly flecks remain visible through the grass.
@@ -114,7 +123,7 @@ def build_fields(size, seed):
         [.145, .270, .025],  # olive blades
         [.225, .285, .065],  # a few dry blades
     ], dtype=np.float32)
-    blade_count = max(3500, int((size/2048.0)**2 * 26000))
+    blade_count = max(3000, int((size/2048.0)**2 * 23000))
     for blade_index in range(blade_count):
         bx = float(rng.uniform(0, size))
         by = float(rng.uniform(0, size))
@@ -165,8 +174,9 @@ def build_fields(size, seed):
                 bm[:] = np.maximum(bm, alpha)
 
     height = np.clip(height + blade_mask*.12, 0.0, 1.0)
-    rough = np.clip(.84 + (mid-.5)*.12 + (fine-.5)*.09 + (grain-.5)*.045 +
-                    (micro-.5)*.035 + grass_region*.035 + blade_mask*.025, .66, .99).astype(np.float32)
+    rough = np.clip(.86 + (mid-.5)*.10 + (fine-.5)*.075 + (grain-.5)*.040 +
+                    (micro-.5)*.030 + (soil_fine-.5)*.035 + (soil_grain-.5)*.018 +
+                    grass_region*.025 + blade_mask*.025, .68, .99).astype(np.float32)
 
     # Subtle texture-space cavity estimate; not ray-traced geometry AO.
     near = (np.roll(height,3,0)+np.roll(height,-3,0)+np.roll(height,3,1)+np.roll(height,-3,1)+
@@ -309,12 +319,12 @@ def build_material(maps):
 
 def make_grass_materials():
     palette = [
-        ("M_Grass_Deep_Green", (.020, .105, .014)),
-        ("M_Grass_Forest_Green", (.030, .190, .018)),
-        ("M_Grass_Fresh_Green", (.060, .310, .030)),
-        ("M_Grass_Sunlit_Tips", (.150, .460, .060)),
-        ("M_Grass_Olive", (.150, .250, .030)),
-        ("M_Grass_Dry_Straw", (.260, .270, .075)),
+        ("M_Grass_Deep_Green", (.018, .080, .012)),
+        ("M_Grass_Forest_Green", (.028, .150, .016)),
+        ("M_Grass_Fresh_Green", (.048, .255, .026)),
+        ("M_Grass_Sunlit_Tips", (.115, .355, .045)),
+        ("M_Grass_Olive", (.115, .205, .026)),
+        ("M_Grass_Dry_Straw", (.205, .220, .060)),
     ]
     materials = []
     for name, color in palette:
@@ -338,7 +348,7 @@ def make_grass_blade_mesh(collection, grass_region, seed):
     segments = 5
 
     # Curved ribbon blades, with a tapered tip and two-sided polygons.
-    for _ in range(4100):
+    for _ in range(3700):
         cx = float(rng.uniform(-.985, .985))
         cy = float(rng.uniform(-.985, .985))
         ix = int(np.clip((cx+1.0)*.5*(wmap-1), 0, wmap-1))
