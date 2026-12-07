@@ -23,7 +23,7 @@ try:
 except Exception as exc:
     raise SystemExit("NumPy is unavailable. Use an official Blender 4.2+ build with NumPy.") from exc
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 COLLECTION_NAME = "GROUND_SOIL_GENERATOR"
 MATERIAL_NAME = "M_Ground_Soil"
 TILE_SIZE_METERS = 2.0
@@ -190,7 +190,13 @@ def save_map_set(folder, suffix, f):
     maps["orm"] = save_image("Soil_ORM_"+suffix, f["orm"], folder/f"Soil_ORM_{suffix}.png")
     maps["height"] = save_image("Soil_Height_"+suffix, f["height"], folder/f"Soil_Height_{suffix}.png", depth="16")
     if suffix in ("2K", "4K"):
-        save_image("Soil_Height_Master", f["height"], folder/"Soil_Height_Master.exr", fmt="OPEN_EXR")
+        try:
+            save_image("Soil_Height_Master", f["height"], folder/"Soil_Height_Master.exr", fmt="OPEN_EXR")
+        except Exception as exc:
+            # EXR is an optional master copy. The 16-bit Height PNG above is
+            # already saved, so an unavailable EXR writer must not abort the
+            # complete material/project generation.
+            print("[Ground Soil] WARNING: EXR height master skipped: " + str(exc))
     return maps
 
 def build_material(maps):
