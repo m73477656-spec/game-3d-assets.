@@ -6,7 +6,7 @@ noise, creates a Blender Principled material and 2 x 2 m UV test tile, writes a
 Godot StandardMaterial3D resource, a 3x3 preview and seam diagnostics.
 
 Run:
-  blender --background --factory-startup --python generate_ground_soil.py -- --output ./Materials-Textures/Ground_Soil --resolution 2048
+  blender --background --factory-startup --python generate_ground_soil.py -- --output ./Materials-Textures/Ground_Grassland --resolution 2048
 
 Requires NumPy bundled with the official Blender distribution.
 """
@@ -31,7 +31,7 @@ TILE_SIZE_METERS = 2.0
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     p = argparse.ArgumentParser(description="Generate seamless Ground Soil PBR maps")
-    p.add_argument("--output", default="./Materials-Textures/Ground_Soil")
+    p.add_argument("--output", default="./Materials-Textures/Ground_Grassland")
     p.add_argument("--resolution", type=int, default=2048, choices=(1024, 2048, 4096))
     p.add_argument("--seed", type=int, default=731942)
     p.add_argument("--skip-blend-save", action="store_true")
@@ -266,15 +266,15 @@ def save_image(name, array, path, color_space="Non-Color", fmt="PNG", depth="8")
 def save_map_set(folder, suffix, f):
     folder.mkdir(parents=True, exist_ok=True)
     maps = {}
-    maps["albedo"] = save_image("Soil_Albedo_"+suffix, f["albedo"], folder/f"Soil_Albedo_{suffix}.png", "sRGB")
-    maps["normal"] = save_image("Soil_Normal_GL_"+suffix, f["normal"], folder/f"Soil_Normal_GL_{suffix}.png")
-    maps["roughness"] = save_image("Soil_Roughness_"+suffix, f["roughness"], folder/f"Soil_Roughness_{suffix}.png")
-    maps["ao"] = save_image("Soil_AO_"+suffix, f["ao"], folder/f"Soil_AO_{suffix}.png")
-    maps["orm"] = save_image("Soil_ORM_"+suffix, f["orm"], folder/f"Soil_ORM_{suffix}.png")
-    maps["height"] = save_image("Soil_Height_"+suffix, f["height"], folder/f"Soil_Height_{suffix}.png", depth="16")
+    maps["albedo"] = save_image("Grassland_Albedo_"+suffix, f["albedo"], folder/f"Grassland_Albedo_{suffix}.png", "sRGB")
+    maps["normal"] = save_image("Grassland_Normal_GL_"+suffix, f["normal"], folder/f"Grassland_Normal_GL_{suffix}.png")
+    maps["roughness"] = save_image("Grassland_Roughness_"+suffix, f["roughness"], folder/f"Grassland_Roughness_{suffix}.png")
+    maps["ao"] = save_image("Grassland_AO_"+suffix, f["ao"], folder/f"Grassland_AO_{suffix}.png")
+    maps["orm"] = save_image("Grassland_ORM_"+suffix, f["orm"], folder/f"Grassland_ORM_{suffix}.png")
+    maps["height"] = save_image("Grassland_Height_"+suffix, f["height"], folder/f"Grassland_Height_{suffix}.png", depth="16")
     if suffix in ("2K", "4K"):
         try:
-            save_image("Soil_Height_Master", f["height"], folder/"Soil_Height_Master.exr", fmt="OPEN_EXR")
+            save_image("Grassland_Height_Master", f["height"], folder/"Grassland_Height_Master.exr", fmt="OPEN_EXR")
         except Exception as exc:
             # EXR is an optional master copy. The 16-bit Height PNG above is
             # already saved, so an unavailable EXR writer must not abort the
@@ -305,21 +305,104 @@ def build_material(maps):
     mat.diffuse_color = (.30,.19,.11,1)
     return mat
 
-def make_test_tile(mat):
+def make_grass_materials():
+    palette = [
+        ("M_Grass_Deep_Green", (.022, .085, .018)),
+        ("M_Grass_Forest_Green", (.035, .145, .025)),
+        ("M_Grass_Fresh_Green", (.070, .235, .040)),
+        ("M_Grass_Sunlit_Tips", (.135, .315, .065)),
+        ("M_Grass_Olive", (.135, .175, .038)),
+        ("M_Grass_Dry_Straw", (.205, .190, .060)),
+    ]
+    materials = []
+    for name, color in palette:
+        mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if bsdf:
+            bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+            bsdf.inputs["Roughness"].default_value = .82
+            bsdf.inputs["Metallic"].default_value = 0.0
+        mat.diffuse_color = (*color, 1.0)
+        materials.append(mat)
+    return materials
+
+def make_grass_blade_mesh(collection, grass_region, seed):
+    rng = np.random.default_rng(seed + 1907)
+    hmap, wmap = grass_region.shape
+    verts, faces, material_ids = [], [], []
+    weights = np.array([.12, .25, .29, .13, .15, .06], dtype=np.float64)
+    blade_materials = make_grass_materials()
+
+    # Each tuft contains several independently oriented low-poly blades.
+    for _ in range(1900):
+        cx = float(rng.uniform(-.985, .985))
+        cy = float(rng.uniform(-.985, .985))
+        ix = int(np.clip((cx+1.0)*.5*(wmap-1), 0, wmap-1))
+        iy = int(np.clip((cy+1.0)*.5*(hmap-1), 0, hmap-1))
+        patch_strength = float(grass_region[iy, ix])
+        if rng.random() > (.04 + .96*patch_strength):
+            continue
+        blade_count = int(rng.integers(3, 8))
+        for _blade in range(blade_count):
+            bx = cx + float(rng.normal(0.0, .012))
+            by = cy + float(rng.normal(0.0, .012))
+            bx = float(np.clip(bx, -1.02, 1.02))
+            by = float(np.clip(by, -1.02, 1.02))
+            angle = float(rng.uniform(0.0, 2.0*np.pi))
+            dx, dy = np.cos(angle), np.sin(angle)
+            height = float(rng.uniform(.028, .082))
+            width = float(rng.uniform(.0028, .0065))
+            lean = height * float(rng.uniform(.14, .48))
+            curve = float(rng.uniform(-.018, .018))
+            perp_x, perp_y = -dy, dx
+            base_z = float(rng.uniform(.0015, .0040))
+            base_left = (bx-perp_x*width*.5, by-perp_y*width*.5, base_z)
+            base_right = (bx+perp_x*width*.5, by+perp_y*width*.5, base_z)
+            tip = (bx+dx*lean+perp_x*curve,
+                   by+dy*lean+perp_y*curve,
+                   base_z+height)
+            first = len(verts)
+            verts.extend((base_left, base_right, tip))
+            faces.append((first, first+1, first+2))
+            faces.append((first+2, first+1, first))
+            material_ids.append(int(rng.choice(len(blade_materials), p=weights)))
+
+    if not verts:
+        return None, blade_materials
+    mesh = bpy.data.meshes.new("Grass_Blade_Clumps_Mesh")
+    mesh.from_pydata(verts, [], faces)
+    mesh.materials.clear()
+    for mat in blade_materials:
+        mesh.materials.append(mat)
+    mesh.update()
+    for blade_index, material_id in enumerate(material_ids):
+        mesh.polygons[blade_index*2].material_index = material_id
+        mesh.polygons[blade_index*2+1].material_index = material_id
+    obj = bpy.data.objects.new("Grass_Blade_Clumps_3D", mesh)
+    collection.objects.link(obj)
+    obj["grass_blade_count"] = len(material_ids)
+    obj["tile_size_m"] = TILE_SIZE_METERS
+    obj["purpose"] = "Illustrative 3D grass layer for close-up preview and export/scattering"
+    return obj, blade_materials
+
+def make_test_tile(mat, grass_region, seed):
     old = bpy.data.collections.get(COLLECTION_NAME)
     if old:
-        for obj in list(old.objects): bpy.data.objects.remove(obj, do_unlink=True)
+        for obj in list(old.objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
         for scene in bpy.data.scenes:
-            if old.name in scene.collection.children: scene.collection.children.unlink(old)
+            if old.name in scene.collection.children:
+                scene.collection.children.unlink(old)
         bpy.data.collections.remove(old)
-    # The launcher starts Blender with the factory scene; remove its default
-    # cube/camera/light so the generated material tile is what the user sees.
+
+    # The launcher starts with a factory scene; remove its default cube/camera/light.
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
 
     coll = bpy.data.collections.new(COLLECTION_NAME)
     bpy.context.scene.collection.children.link(coll)
-    mesh = bpy.data.meshes.new("Ground_Soil_Tile_Mesh")
+    mesh = bpy.data.meshes.new("Ground_Grassland_Tile_Mesh")
     mesh.from_pydata([(-1,-1,0),(1,-1,0),(1,1,0),(-1,1,0)], [], [(0,1,2,3)])
     mesh.update()
     uv = mesh.uv_layers.new(name="UVMap")
@@ -327,63 +410,72 @@ def make_test_tile(mat):
         for li in poly.loop_indices:
             co = mesh.vertices[mesh.loops[li].vertex_index].co
             uv.data[li].uv = ((co.x+1)*.5, (co.y+1)*.5)
-    obj = bpy.data.objects.new("Ground_Soil_Tile_2m", mesh)
-    coll.objects.link(obj); obj.data.materials.append(mat)
+    obj = bpy.data.objects.new("Ground_Grassland_Tile_2m", mesh)
+    coll.objects.link(obj)
+    obj.data.materials.append(mat)
     obj["tile_size_m"] = TILE_SIZE_METERS
+    grass_obj, grass_mats = make_grass_blade_mesh(coll, grass_region, seed)
+
     obj.select_set(True)
+    if grass_obj:
+        grass_obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type == "VIEW_3D":
                 space = area.spaces.active
-                space.region_3d.view_location = (0.0, 0.0, 0.0)
-                space.region_3d.view_distance = 3.6
+                space.region_3d.view_location = (0.0, 0.0, .02)
+                space.region_3d.view_distance = 3.8
                 space.shading.type = "MATERIAL"
-    return obj
+    print("[Ground Soil] 3D grass blades created: " +
+          str(grass_obj["grass_blade_count"] if grass_obj else 0))
+    return obj, grass_obj
 
 def write_godot(folder, suffix):
     godot = folder/"Godot"; godot.mkdir(parents=True, exist_ok=True)
     s = f"""[gd_resource type="StandardMaterial3D" load_steps=5 format=3]
 
-[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Soil/Textures/{suffix}/Soil_Albedo_{suffix}.png" id="1_albedo"]
-[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Soil/Textures/{suffix}/Soil_Roughness_{suffix}.png" id="2_rough"]
-[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Soil/Textures/{suffix}/Soil_Normal_GL_{suffix}.png" id="3_normal"]
-[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Soil/Textures/{suffix}/Soil_AO_{suffix}.png" id="4_ao"]
+[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Grassland/Textures/{suffix}/Grassland_Albedo_{suffix}.png" id="1_albedo"]
+[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Grassland/Textures/{suffix}/Grassland_Roughness_{suffix}.png" id="2_rough"]
+[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Grassland/Textures/{suffix}/Grassland_Normal_GL_{suffix}.png" id="3_normal"]
+[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Grassland/Textures/{suffix}/Grassland_AO_{suffix}.png" id="4_ao"]
 
 [resource]
-resource_name = "M_Ground_Soil"
+resource_name = "M_Ground_Grassland"
 metallic = 0.0
 roughness = 1.0
 albedo_texture = ExtResource("1_albedo")
 roughness_texture = ExtResource("2_rough")
 normal_enabled = true
-normal_scale = 0.7
+normal_scale = 0.85
 normal_texture = ExtResource("3_normal")
 ao_enabled = true
 ao_light_affect = 0.35
 ao_texture = ExtResource("4_ao")
 uv1_scale = Vector3(1, 1, 1)
 """
-    (godot/"M_Ground_Soil.tres").write_text(s, encoding="utf-8")
+    (godot/"M_Ground_Grassland.tres").write_text(s, encoding="utf-8")
 
 def write_preview(folder, fields):
     preview = folder/"Preview"; preview.mkdir(parents=True, exist_ok=True)
     step = max(1, fields["albedo"].shape[0] // 512)
     sample = fields["albedo"][::step, ::step, :]
     tiled = np.tile(sample, (3,3,1))
-    write_png(preview/"Soil_Tile_3x3.png", tiled, bit_depth=8, srgb_encode=True)
+    write_png(preview/"Ground_Grassland_Tile_3x3.png", tiled, bit_depth=8, srgb_encode=True)
     a = fields["albedo"]
     report = {
         "generator_version": VERSION, "resolution": int(a.shape[0]), "tile_size_m": TILE_SIZE_METERS,
-        "method": "periodic multi-scale value noise with wrapped lattice coordinates",
+        "method": "periodic soil noise, moss/grass patches, tapered blade strokes and 3D grass blade mesh",
         "continuity_check": {
             "periodic_lattice_wrap": True,
             "edge_pixel_mean_abs_delta_albedo": float(np.abs(a[:,0,:]-a[:,-1,:]).mean()),
             "edge_pixel_max_abs_delta_albedo": float(np.abs(a[:,0,:]-a[:,-1,:]).max()),
             "note": "Edge texels are neighboring samples, not duplicated border texels; inspect the 3x3 preview."
         },
-        "maps": ["Albedo","Normal_GL","Roughness","AO_approximation","ORM","Height_16bit_PNG","Height_Master_EXR"],
+        "maps": ["Grassland_Albedo","Grassland_Normal_GL","Grassland_Roughness","Grassland_AO_approximation","Grassland_ORM","Grassland_Height_16bit_PNG","Grassland_Height_Master_EXR"],
+        "grass": {"3d_mesh_in_blend": True, "grass_patch_mask_mean": float(fields["grass_region"].mean())},
         "limitations": ["AO is an approximation, not ray-traced geometry AO.",
+                        "The seamless texture repeats; the example 3D blade scatter is a preview layer and should be scattered/varied across large terrains.",
                         "Maps are synthesized into images; Cycles bake operator is not required.",
                         "Visual seam approval requires reviewing the 3x3 preview in the target renderer."]
     }
@@ -415,15 +507,15 @@ def main():
     if args.resolution == 1024: godot_suffix = "1K"
     write_godot(output, godot_suffix)
     mat = build_material(maps)
-    make_test_tile(mat)
+    make_test_tile(mat, fields["grass_region"], args.seed)
     write_preview(output, fields)
     (output/"README_GENERATED.txt").write_text(
         f"Ground Soil PBR Generator {VERSION}\nResolution: {args.resolution}\nTile: 2 x 2 m\n"
         "Maps: Albedo, tangent-space OpenGL Normal, Roughness, AO approximation, ORM, Height PNG 16-bit and EXR master.\n"
-        "Review Preview/Soil_Tile_3x3.png and Preview/seam_report.json before production use.\n",
+        "Review Preview/Ground_Grassland_Tile_3x3.png and Preview/seam_report.json before production use.\n",
         encoding="utf-8")
     if not args.skip_blend_save:
-        blend = output/"Blender"/"Ground_Soil.blend"
+        blend = output/"Blender"/"Ground_Grassland.blend"
         blend.parent.mkdir(parents=True, exist_ok=True)
         bpy.ops.file.pack_all()
         bpy.ops.wm.save_as_mainfile(filepath=str(blend))
