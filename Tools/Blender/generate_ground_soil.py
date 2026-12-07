@@ -320,16 +320,16 @@ def main():
     make_test_tile(mat)
     write_preview(output, fields)
     (output/"README_GENERATED.txt").write_text(
-        f"Ground Soil PBR Generator {VERSION}\\nResolution: {args.resolution}\\nTile: 2 x 2 m\\n"
-        "Maps: Albedo, tangent-space OpenGL Normal, Roughness, AO approximation, ORM, Height PNG 16-bit and EXR master.\\n"
-        "Review Preview/Soil_Tile_3x3.png and Preview/seam_report.json before production use.\\n",
+        f"Ground Soil PBR Generator {VERSION}\nResolution: {args.resolution}\nTile: 2 x 2 m\n"
+        "Maps: Albedo, tangent-space OpenGL Normal, Roughness, AO approximation, ORM, Height PNG 16-bit and EXR master.\n"
+        "Review Preview/Soil_Tile_3x3.png and Preview/seam_report.json before production use.\n",
         encoding="utf-8")
     if not args.skip_blend_save:
         blend = output/"Blender"/"Ground_Soil.blend"
         blend.parent.mkdir(parents=True, exist_ok=True)
         bpy.ops.file.pack_all()
         bpy.ops.wm.save_as_mainfile(filepath=str(blend))
-    success_marker.write_text(f"Ground Soil {VERSION} generated successfully.\\nResolution: {args.resolution}\\n", encoding="utf-8")
+    success_marker.write_text(f"Ground Soil {VERSION} generated successfully.\nResolution: {args.resolution}\n", encoding="utf-8")
     print(f"[Ground Soil] Done in {time.time()-started:.1f}s. Output: {output}")
 
 if __name__ == "__main__":
