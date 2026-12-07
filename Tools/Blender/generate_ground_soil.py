@@ -672,34 +672,50 @@ def main():
     for marker in (success_marker, failure_marker):
         try: marker.unlink()
         except FileNotFoundError: pass
+
     started = time.time()
     fields = build_fields(args.resolution, args.seed)
     maps = save_map_set(folder, suffix, fields)
-    # Also write a half-resolution set for lighter browser builds.
+
+    # Generate a smaller set for lighter browser builds.
     if args.resolution > 1024:
         lower = {k:downsample2(v) for k,v in fields.items()}
         lower_suffix = "1K" if args.resolution == 2048 else "2K"
         save_map_set(output/"Textures"/lower_suffix, lower_suffix, lower)
         del lower
-    godot_suffix = suffix if args.resolution == 1024 else ("2K" if args.resolution == 4096 else "2K")
-    if args.resolution == 1024: godot_suffix = "1K"
+
+    godot_suffix = "1K" if args.resolution == 1024 else ("2K" if args.resolution == 4096 else "2K")
     write_godot(output, godot_suffix)
+
     mat = build_material(maps)
     tile_obj, grass_obj, pebble_obj = make_test_tile(mat, fields["grass_region"], args.seed)
     preview_page = write_preview(output, fields, suffix)
-    (output/"README_GENERATED.txt").write_text(
-        f"Ground Grassland PBR Generator {VERSION}\nResolution: {args.resolution}\nGLB export: {glb_exported}\nTile: 2 x 2 m\n"
-        "Maps: grass/soil Albedo, OpenGL Normal, Roughness, AO, ORM and 16-bit Height.\n"
-        "Review Preview/Ground_Grassland_Tile_3x3.png and Preview/seam_report.json before production use.\n",
-        encoding="utf-8")
     glb_exported = export_grassland_glb(output, [tile_obj, grass_obj, pebble_obj])
+
+    (output/"README_GENERATED.txt").write_text(
+        f"Ground Grassland PBR Generator {VERSION}\n"
+        f"Resolution: {args.resolution}\n"
+        f"Tile: 2 x 2 m\n"
+        f"GLB export: {glb_exported}\n"
+        "Maps: grass/soil Albedo, OpenGL Normal, Roughness, AO approximation, ORM and 16-bit Height.\n"
+        "Review Preview/index.html and Preview/seam_report.json before production use.\n",
+        encoding="utf-8")
+
     if not args.skip_blend_save:
         blend = output/"Blender"/"Ground_Grassland.blend"
         blend.parent.mkdir(parents=True, exist_ok=True)
         bpy.ops.file.pack_all()
         bpy.ops.wm.save_as_mainfile(filepath=str(blend))
-    success_marker.write_text(f"Ground Grassland {VERSION} generated successfully.\nResolution: {args.resolution}\n", encoding="utf-8")
+
+    success_marker.write_text(
+        f"Ground Grassland {VERSION} generated successfully.\n"
+        f"Resolution: {args.resolution}\n"
+        f"GLB export: {glb_exported}\n",
+        encoding="utf-8")
     print(f"[Ground Grassland] Done in {time.time()-started:.1f}s. Output: {output}")
+
+    if not args.no_open_preview:
+        open_preview_page(preview_page)
 
 if __name__ == "__main__":
     try:
