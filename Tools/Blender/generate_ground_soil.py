@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ground Soil PBR Generator for Blender 4.2+.
+"""Ground Grassland PBR Generator for Blender 4.2+.
 
 Generates seamless compacted-soil PBR image maps from periodic multi-scale
 noise, creates a Blender Principled material and 2 x 2 m UV test tile, writes a
@@ -30,7 +30,7 @@ TILE_SIZE_METERS = 2.0
 
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    p = argparse.ArgumentParser(description="Generate seamless Ground Soil PBR maps")
+    p = argparse.ArgumentParser(description="Generate seamless Ground Grassland PBR maps")
     p.add_argument("--output", default="./Materials-Textures/Ground_Grassland")
     p.add_argument("--resolution", type=int, default=2048, choices=(1024, 2048, 4096))
     p.add_argument("--seed", type=int, default=731942)
@@ -62,7 +62,7 @@ def normalize01(a):
 
 def build_fields(size, seed):
     rng = np.random.default_rng(seed)
-    print(f"[Ground Soil] Building {size}x{size} grassland PBR fields...")
+    print(f"[Ground Grassland] Building {size}x{size} grassland PBR fields...")
     macro = periodic_noise(size, 5, rng)
     mid = periodic_noise(size, 15, rng)
     clump = periodic_noise(size, 38, rng)
@@ -279,7 +279,7 @@ def save_map_set(folder, suffix, f):
             # EXR is an optional master copy. The 16-bit Height PNG above is
             # already saved, so an unavailable EXR writer must not abort the
             # complete material/project generation.
-            print("[Ground Soil] WARNING: EXR height master skipped: " + str(exc))
+            print("[Ground Grassland] WARNING: EXR height master skipped: " + str(exc))
     return maps
 
 def build_material(maps):
@@ -427,7 +427,7 @@ def make_test_tile(mat, grass_region, seed):
                 space.region_3d.view_location = (0.0, 0.0, .02)
                 space.region_3d.view_distance = 3.8
                 space.shading.type = "MATERIAL"
-    print("[Ground Soil] 3D grass blades created: " +
+    print("[Ground Grassland] 3D grass blades created: " +
           str(grass_obj["grass_blade_count"] if grass_obj else 0))
     return obj, grass_obj
 
@@ -484,7 +484,7 @@ def write_preview(folder, fields):
 def main():
     args = parse_args()
     if bpy.app.version < (4,2,0): raise SystemExit(f"Blender 4.2+ required; found {bpy.app.version_string}")
-    if args.resolution == 4096: print("[Ground Soil] 4K may require several GB of RAM.")
+    if args.resolution == 4096: print("[Ground Grassland] 4K may require several GB of RAM.")
     output = Path(args.output).expanduser().resolve()
     suffix = f"{args.resolution//1024}K"
     folder = output/"Textures"/suffix
@@ -510,8 +510,8 @@ def main():
     make_test_tile(mat, fields["grass_region"], args.seed)
     write_preview(output, fields)
     (output/"README_GENERATED.txt").write_text(
-        f"Ground Soil PBR Generator {VERSION}\nResolution: {args.resolution}\nTile: 2 x 2 m\n"
-        "Maps: Albedo, tangent-space OpenGL Normal, Roughness, AO approximation, ORM, Height PNG 16-bit and EXR master.\n"
+        f"Ground Grassland PBR Generator {VERSION}\nResolution: {args.resolution}\nTile: 2 x 2 m\n"
+        "Maps: grass/soil Albedo, OpenGL Normal, Roughness, AO, ORM and 16-bit Height.\n"
         "Review Preview/Ground_Grassland_Tile_3x3.png and Preview/seam_report.json before production use.\n",
         encoding="utf-8")
     if not args.skip_blend_save:
@@ -519,21 +519,21 @@ def main():
         blend.parent.mkdir(parents=True, exist_ok=True)
         bpy.ops.file.pack_all()
         bpy.ops.wm.save_as_mainfile(filepath=str(blend))
-    success_marker.write_text(f"Ground Soil {VERSION} generated successfully.\nResolution: {args.resolution}\n", encoding="utf-8")
-    print(f"[Ground Soil] Done in {time.time()-started:.1f}s. Output: {output}")
+    success_marker.write_text(f"Ground Grassland {VERSION} generated successfully.\nResolution: {args.resolution}\n", encoding="utf-8")
+    print(f"[Ground Grassland] Done in {time.time()-started:.1f}s. Output: {output}")
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        print(f"[Ground Soil] FATAL ERROR: {exc}", file=sys.stderr)
+        print(f"[Ground Grassland] FATAL ERROR: {exc}", file=sys.stderr)
         traceback.print_exc()
         try:
             args = parse_args()
             out = Path(args.output).expanduser().resolve()
             out.mkdir(parents=True, exist_ok=True)
             (out/"GENERATION_FAILED.txt").write_text(
-                f"Ground Soil {VERSION} failed: {exc}\nSee Blender console output for details.\n",
+                f"Ground Grassland {VERSION} failed: {exc}\nSee Blender console output for details.\n",
                 encoding="utf-8")
         except Exception:
             pass
