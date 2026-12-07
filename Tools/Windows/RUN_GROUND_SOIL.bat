@@ -75,7 +75,9 @@ echo.
 echo Result folder:
 echo "%OUTPUT%"
 echo.
-echo Open Preview\Ground_Grassland_Tile_3x3.png to inspect the tiling.
+echo Your browser should open the new local preview automatically.
+echo Preview page: "%OUTPUT%\Preview\index.html"
+echo Ground tile image: "%OUTPUT%\Preview\Ground_Grassland_Tile_3x3.png"
 if exist "%OUTPUT%\Godot\Ground_Grassland.glb" echo Godot model: "%OUTPUT%\Godot\Ground_Grassland.glb"
 if not exist "%OUTPUT%\Godot\Ground_Grassland.glb" echo GLB export status: "%OUTPUT%\Godot\GLB_EXPORT_STATUS.txt"
 echo ============================================
