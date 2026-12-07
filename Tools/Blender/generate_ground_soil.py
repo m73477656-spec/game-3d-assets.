@@ -632,7 +632,7 @@ def main():
     tile_obj, grass_obj, pebble_obj = make_test_tile(mat, fields["grass_region"], args.seed)
     write_preview(output, fields)
     (output/"README_GENERATED.txt").write_text(
-        f"Ground Grassland PBR Generator {VERSION}\nResolution: {args.resolution}\nTile: 2 x 2 m\n"
+        f"Ground Grassland PBR Generator {VERSION}\nResolution: {args.resolution}\nGLB export: {glb_exported}\nTile: 2 x 2 m\n"
         "Maps: grass/soil Albedo, OpenGL Normal, Roughness, AO, ORM and 16-bit Height.\n"
         "Review Preview/Ground_Grassland_Tile_3x3.png and Preview/seam_report.json before production use.\n",
         encoding="utf-8")
