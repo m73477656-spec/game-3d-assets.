@@ -76,6 +76,8 @@ echo Result folder:
 echo "%OUTPUT%"
 echo.
 echo Open Preview\Ground_Grassland_Tile_3x3.png to inspect the tiling.
+if exist "%OUTPUT%\Godot\Ground_Grassland.glb" echo Godot model: "%OUTPUT%\Godot\Ground_Grassland.glb"
+if not exist "%OUTPUT%\Godot\Ground_Grassland.glb" echo GLB export status: "%OUTPUT%\Godot\GLB_EXPORT_STATUS.txt"
 echo ============================================
 echo.
 pause
