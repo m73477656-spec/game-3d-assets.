@@ -51,6 +51,14 @@ The PBR maps are seamless 2D textures. The Blender project additionally contains
 
 AO is an approximation, not ray-traced geometry AO. The height map includes subtle surface and blade relief, but does not replace the 3D grass geometry.
 
+## Visual references
+
+These pages were used as visual direction only; no source texture files were copied into this generator:
+
+- [Meadow grass with clover — Gridsnap](https://gridsnap.app/textures/meadow-grass-with-clover/) — useful for the balance of dark green, green, exposed soil and irregular clover/grass patches.
+- [Grass Ground PBR — CGAxis](https://cgaxis.com/product/grass-ground-6825/) — dense short blades with small stones and visible soil.
+- [Seamless Grass Textures — Meshy](https://www.meshy.ai/textures/grass) — examples spanning lawn, meadow, moss and forest-floor ground cover.
+
 ## Godot
 
 Copy the generated \`Materials-Textures/Ground_Grassland/\` folder into the Godot project at the same relative path. The generated material resource is \`Godot/M_Ground_Grassland.tres\`. When available, import \`Godot/Ground_Grassland.glb\` to bring in the ground plane, 3D grass and pebbles.
