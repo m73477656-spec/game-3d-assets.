@@ -23,7 +23,7 @@ try:
 except Exception as exc:
     raise SystemExit("NumPy is unavailable. Use an official Blender 4.2+ build with NumPy.") from exc
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 COLLECTION_NAME = "GROUND_GRASSLAND_GENERATOR"
 MATERIAL_NAME = "M_Ground_Grassland"
 TILE_SIZE_METERS = 2.0
@@ -69,7 +69,7 @@ def build_fields(size, seed):
     clump = periodic_noise(size, 38, rng)
     fine = periodic_noise(size, 112, rng)
     grain = periodic_noise(size, 280, rng)
-    micro = periodic_noise(size, 560, rng)
+    micro = periodic_noise(size, 720, rng)
 
     height = .33*macro + .25*mid + .19*clump + .13*fine + .07*grain + .03*micro
     height = np.clip(.43 + (normalize01(height) - .5)*.34, 0, 1).astype(np.float32)
@@ -88,13 +88,13 @@ def build_fields(size, seed):
     patch = (.50*periodic_noise(size, 8, rng) +
              .32*periodic_noise(size, 23, rng) +
              .18*periodic_noise(size, 61, rng))
-    grass_region = smoothstep(np.clip((patch - .18) / .55, 0.0, 1.0))
-    grass_region = np.clip(grass_region * (1.00 + fine*.16), 0.0, 1.0)
+    grass_region = smoothstep(np.clip((patch - .14) / .52, 0.0, 1.0))
+    grass_region = np.clip(grass_region * (1.02 + fine*.22), 0.0, 1.0)
     moss = np.empty_like(albedo)
     moss[..., 0] = .030 + macro*.018 + fine*.010
     moss[..., 1] = .205 + macro*.060 + fine*.035
     moss[..., 2] = .018 + fine*.016
-    base_blend = np.clip(grass_region*.82, 0.0, .88)[..., None]
+    base_blend = np.clip(grass_region*.86, 0.0, .92)[..., None]
     albedo = albedo*(1.0-base_blend) + moss*base_blend
 
     # Tiny mineral grains and pebbly flecks remain visible through the grass.
@@ -106,14 +106,15 @@ def build_fields(size, seed):
     # Each blade is periodically copied across image borders.
     blade_mask = np.zeros((size, size), dtype=np.float32)
     palette = np.array([
-        [.025, .105, .015],  # deep shade
-        [.035, .180, .018],  # forest green
-        [.055, .290, .030],  # fresh green
-        [.130, .400, .055],  # sunlit tips
-        [.120, .240, .030],  # olive blades
-        [.230, .250, .070],  # a few dry blades
+        [.018, .085, .010],  # deep shade
+        [.025, .145, .012],  # pine green
+        [.035, .225, .018],  # meadow green
+        [.055, .335, .028],  # fresh grass
+        [.135, .440, .045],  # sunlit tips
+        [.145, .270, .025],  # olive blades
+        [.225, .285, .065],  # a few dry blades
     ], dtype=np.float32)
-    blade_count = max(2500, int((size/2048.0)**2 * 18000))
+    blade_count = max(3500, int((size/2048.0)**2 * 26000))
     for blade_index in range(blade_count):
         bx = float(rng.uniform(0, size))
         by = float(rng.uniform(0, size))
@@ -122,11 +123,11 @@ def build_fields(size, seed):
         if rng.random() > (0.035 + .965*local_grass):
             continue
 
-        length = float(rng.uniform(size*.009, size*.030))
+        length = float(rng.uniform(size*.0075, size*.027))
         angle = float(rng.uniform(0.0, 2.0*np.pi))
         dx, dy = np.cos(angle), np.sin(angle)
         curve = float(rng.uniform(-1.0, 1.0) * length * .12)
-        width = float(rng.uniform(1.3, 3.0))
+        width = float(rng.uniform(.95, 2.6))
         ex, ey = bx + dx*length, by + dy*length
         min_x, max_x = min(bx, ex)-width-2, max(bx, ex)+width+2
         min_y, max_y = min(by, ey)-width-2, max(by, ey)+width+2
@@ -163,9 +164,9 @@ def build_fields(size, seed):
                 bm = blade_mask[y0:y1, x0:x1]
                 bm[:] = np.maximum(bm, alpha)
 
-    height = np.clip(height + blade_mask*.105, 0.0, 1.0)
+    height = np.clip(height + blade_mask*.12, 0.0, 1.0)
     rough = np.clip(.84 + (mid-.5)*.12 + (fine-.5)*.09 + (grain-.5)*.045 +
-                    grass_region*.035 + blade_mask*.025, .66, .99).astype(np.float32)
+                    (micro-.5)*.035 + grass_region*.035 + blade_mask*.025, .66, .99).astype(np.float32)
 
     # Subtle texture-space cavity estimate; not ray-traced geometry AO.
     near = (np.roll(height,3,0)+np.roll(height,-3,0)+np.roll(height,3,1)+np.roll(height,-3,1)+
@@ -334,10 +335,10 @@ def make_grass_blade_mesh(collection, grass_region, seed):
     verts, faces, face_material_ids = [], [], []
     weights = np.array([.12, .25, .29, .13, .15, .06], dtype=np.float64)
     blade_materials = make_grass_materials()
-    segments = 4
+    segments = 5
 
     # Curved ribbon blades, with a tapered tip and two-sided polygons.
-    for _ in range(3400):
+    for _ in range(4100):
         cx = float(rng.uniform(-.985, .985))
         cy = float(rng.uniform(-.985, .985))
         ix = int(np.clip((cx+1.0)*.5*(wmap-1), 0, wmap-1))
@@ -345,7 +346,7 @@ def make_grass_blade_mesh(collection, grass_region, seed):
         patch_strength = float(grass_region[iy, ix])
         if rng.random() > (.04 + .96*patch_strength):
             continue
-        blade_count = int(rng.integers(3, 8))
+        blade_count = int(rng.integers(4, 9))
         for _blade in range(blade_count):
             bx = cx + float(rng.normal(0.0, .012))
             by = cy + float(rng.normal(0.0, .012))
@@ -354,8 +355,8 @@ def make_grass_blade_mesh(collection, grass_region, seed):
             angle = float(rng.uniform(0.0, 2.0*np.pi))
             dx, dy = np.cos(angle), np.sin(angle)
             perp_x, perp_y = -dy, dx
-            height = float(rng.uniform(.040, .105))
-            width = float(rng.uniform(.0030, .0058))
+            height = float(rng.uniform(.045, .115))
+            width = float(rng.uniform(.0027, .0052))
             lean = height * float(rng.uniform(.14, .50))
             curve = float(rng.uniform(-.018, .018))
             base_z = float(rng.uniform(.0015, .0040))
@@ -674,6 +675,7 @@ def main():
         except FileNotFoundError: pass
 
     started = time.time()
+    print("[Ground Grassland] Generator version " + VERSION)
     fields = build_fields(args.resolution, args.seed)
     maps = save_map_set(folder, suffix, fields)
 
