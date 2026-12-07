@@ -1,0 +1,27 @@
+name: Blender generator syntax check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Tools/Blender/generate_ground_soil.py"
+      - ".github/workflows/python-syntax.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "Tools/Blender/generate_ground_soil.py"
+      - ".github/workflows/python-syntax.yml"
+  workflow_dispatch:
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile generator syntax
+        run: python -m py_compile Tools/Blender/generate_ground_soil.py
