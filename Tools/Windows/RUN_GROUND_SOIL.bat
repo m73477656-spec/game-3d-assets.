@@ -1,31 +1,87 @@
 @echo off
-setlocal
+setlocal EnableExtensions
+title Ground Soil - Blender Generator
 set "ROOT=%~dp0..\.."
-set "BLENDER_EXE=blender"
+set "SCRIPT=%ROOT%\Tools\Blender\generate_ground_soil.py"
+set "OUTPUT=%ROOT%\Materials-Textures\Ground_Soil"
+set "BLENDER_EXE="
 
-if /I "%BLENDER_EXE%"=="blender" (
-  where blender >nul 2>nul
-  if errorlevel 1 goto missing_blender
-) else (
-  if not exist "%BLENDER_EXE%" goto missing_blender
+echo ============================================
+echo          GROUND SOIL TEXTURE GENERATOR
+echo ============================================
+echo.
+echo Checking files...
+
+if not exist "%SCRIPT%" (
+  echo ERROR: Python script not found:
+  echo "%SCRIPT%"
+  echo.
+  echo Make sure you extracted the FULL ZIP archive first.
+  goto finish_error
 )
 
-"%BLENDER_EXE%" --background --factory-startup --python "%ROOT%\Tools\Blender\generate_ground_soil.py" -- --output "%ROOT%\Materials-Textures\Ground_Soil" --resolution 2048
-if errorlevel 1 (
+echo Looking for Blender...
+
+for /f "delims=" %%B in ('where blender 2^>nul') do (
+  set "BLENDER_EXE=%%B"
+  goto blender_found
+)
+
+if defined ProgramFiles (
+  for /d %%D in ("%ProgramFiles%\Blender Foundation\Blender*") do (
+    if exist "%%~fD\blender.exe" set "BLENDER_EXE=%%~fD\blender.exe"
+  )
+)
+if defined BLENDER_EXE goto blender_found
+
+if defined LOCALAPPDATA (
+  for /d %%D in ("%LOCALAPPDATA%\Programs\Blender Foundation\Blender*") do (
+    if exist "%%~fD\blender.exe" set "BLENDER_EXE=%%~fD\blender.exe"
+  )
+)
+if defined BLENDER_EXE goto blender_found
+
+echo Blender was not found automatically.
+echo.
+set /p "BLENDER_EXE=Paste the full path to blender.exe and press Enter: "
+if not exist "%BLENDER_EXE%" goto missing_blender
+
+:blender_found
+echo Blender found:
+echo "%BLENDER_EXE%"
+echo.
+echo The Blender application window should open now.
+echo Do not close Blender while the material is being generated.
+echo.
+"%BLENDER_EXE%" --factory-startup --python "%SCRIPT%" -- --output "%OUTPUT%" --resolution 2048
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" (
   echo.
-  echo Ground Soil generation failed. Read the Blender error above.
-  pause
-  exit /b 1
+  echo Blender exited with error code %RC%.
+  goto finish_error
 )
 echo.
-echo Ground Soil generated. Review Materials-Textures\Ground_Soil\Preview\Soil_Tile_3x3.png
+echo ============================================
+echo GENERATION FINISHED
+echo.
+echo Result folder:
+echo "%OUTPUT%"
+echo.
+echo Open Preview\Soil_Tile_3x3.png to inspect the tiling.
+echo ============================================
+echo.
 pause
-endlocal
 exit /b 0
 
 :missing_blender
-echo Blender was not found.
-echo Set BLENDER_EXE near the top of this BAT file to the full path of blender.exe.
-echo Example: set "BLENDER_EXE=C:\Program Files\Blender Foundation\Blender 4.2\blender.exe"
+echo.
+echo ERROR: The path to blender.exe is invalid.
+echo Install Blender 4.2 or newer, then run this file again.
+goto finish_error
+
+:finish_error
+echo.
+echo The generator did not finish. Please send a photo of this window.
+echo.
 pause
 exit /b 1
