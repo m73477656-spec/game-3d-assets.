@@ -2,13 +2,15 @@
 setlocal EnableExtensions
 title Ground Grassland - Standalone Launcher
 
-rem This BAT is now standalone: it does not need the ZIP or any neighboring project files.
+rem Standalone: this BAT can be placed anywhere and needs no other project files.
 set "CACHE=%LOCALAPPDATA%\GroundGrassland"
 set "WORK=%USERPROFILE%\Documents\GroundGrassland"
 set "SCRIPT=%CACHE%\generate_ground_soil.py"
 set "TEMP_SCRIPT=%CACHE%\generate_ground_soil.py.download"
 set "OUTPUT=%WORK%\Materials-Textures\Ground_Grassland"
-set "REMOTE_SCRIPT_URL=https://raw.githubusercontent.com/m73477656-spec/game-3d-assets./main/Tools/Blender/generate_ground_soil.py"
+set "ZIP=%TEMP%\ground-grassland-latest.zip"
+set "EXTRACT=%TEMP%\ground-grassland-extract"
+set "ARCHIVE_URL=https://github.com/m73477656-spec/game-3d-assets./archive/refs/heads/main.zip"
 set "BLENDER_EXE="
 
 echo ============================================
@@ -16,29 +18,32 @@ echo      GROUND GRASSLAND - STANDALONE
 echo ============================================
 echo.
 echo This launcher works by itself.
-echo The generator will be stored in:
+echo Generator cache:
 echo "%CACHE%"
-echo Generated files will be stored in:
+echo Generated files:
 echo "%OUTPUT%"
 echo.
 
 if not exist "%CACHE%" mkdir "%CACHE%"
 if not exist "%WORK%" mkdir "%WORK%"
 
-echo Downloading the latest generator from GitHub...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; try { [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri '%REMOTE_SCRIPT_URL%' -OutFile '%TEMP_SCRIPT%' -UseBasicParsing; if ((Get-Item '%TEMP_SCRIPT%').Length -lt 10000) { throw 'Downloaded file is unexpectedly small.' }; Move-Item -Force '%TEMP_SCRIPT%' '%SCRIPT%'; exit 0 } catch { Write-Output $_.Exception.Message; if (Test-Path '%TEMP_SCRIPT%') { Remove-Item '%TEMP_SCRIPT%' -Force }; exit 1 }"
+echo Downloading the latest project archive from GitHub...
+if exist "%ZIP%" del "%ZIP%"
+if exist "%EXTRACT%" rmdir /s /q "%EXTRACT%"
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; try { [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri '%ARCHIVE_URL%' -OutFile '%ZIP%' -UseBasicParsing; Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%EXTRACT%' -Force; $src=Get-ChildItem -LiteralPath '%EXTRACT%' -Filter 'generate_ground_soil.py' -Recurse | Select-Object -First 1; if ($null -eq $src) { throw 'Generator script was not found inside the GitHub archive.' }; Copy-Item -LiteralPath $src.FullName -Destination '%TEMP_SCRIPT%' -Force; if ((Get-Item '%TEMP_SCRIPT%').Length -lt 10000) { throw 'Downloaded generator is unexpectedly small.' }; Move-Item -Force '%TEMP_SCRIPT%' '%SCRIPT%'; exit 0 } catch { Write-Output $_.Exception.Message; exit 1 } finally { Remove-Item '%ZIP%' -Force -ErrorAction SilentlyContinue; Remove-Item '%EXTRACT%' -Recurse -Force -ErrorAction SilentlyContinue }"
 
 if errorlevel 1 (
   echo.
   if exist "%SCRIPT%" (
-    echo WARNING: GitHub could not be reached. Using the last cached generator.
+    echo WARNING: GitHub download failed. Using the last saved generator.
   ) else (
     echo ERROR: Download failed and there is no cached generator.
     echo Check your internet connection and try again.
     goto finish_error
   )
 ) else (
-  echo Latest generator downloaded.
+  echo Latest generator downloaded and saved.
 )
 
 echo.
