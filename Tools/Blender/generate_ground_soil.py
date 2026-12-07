@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Ground Grassland PBR Generator for Blender 4.2+.
 
-Generates seamless compacted-soil PBR image maps from periodic multi-scale
-noise, creates a Blender Principled material and 2 x 2 m UV test tile, writes a
-Godot StandardMaterial3D resource, a 3x3 preview and seam diagnostics.
+Generates seamless grass-and-soil PBR maps, a Blender Principled material,
+a 2 x 2 m ground tile with real low-poly 3D grass blades, a Godot material,
+an optional GLB export, a 3x3 preview and seam diagnostics.
 
 Run:
   blender --background --factory-startup --python generate_ground_soil.py -- --output ./Materials-Textures/Ground_Grassland --resolution 2048
