@@ -23,9 +23,9 @@ try:
 except Exception as exc:
     raise SystemExit("NumPy is unavailable. Use an official Blender 4.2+ build with NumPy.") from exc
 
-VERSION = "1.2.2"
-COLLECTION_NAME = "GROUND_SOIL_GENERATOR"
-MATERIAL_NAME = "M_Ground_Soil"
+VERSION = "2.0.0"
+COLLECTION_NAME = "GROUND_GRASSLAND_GENERATOR"
+MATERIAL_NAME = "M_Ground_Grassland"
 TILE_SIZE_METERS = 2.0
 
 def parse_args():
@@ -62,7 +62,7 @@ def normalize01(a):
 
 def build_fields(size, seed):
     rng = np.random.default_rng(seed)
-    print(f"[Ground Soil] Building {size}x{size} periodic fields...")
+    print(f"[Ground Soil] Building {size}x{size} grassland PBR fields...")
     macro = periodic_noise(size, 5, rng)
     mid = periodic_noise(size, 15, rng)
     clump = periodic_noise(size, 38, rng)
@@ -83,23 +83,106 @@ def build_fields(size, seed):
     albedo[..., 2] = .112 + variation*.60 + flecks*.004 - dark_grit*.006
     np.clip(albedo, .025, .85, out=albedo)
 
-    rough = np.clip(.84 + (mid-.5)*.12 + (fine-.5)*.09 + (grain-.5)*.045, .66, .98).astype(np.float32)
-    # Subtle texture-space cavity estimate; not a ray-traced geometry AO bake.
+    # Irregular moss/grass patches: all fields wrap, so the ground texture tiles.
+    patch = (.50*periodic_noise(size, 8, rng) +
+             .32*periodic_noise(size, 23, rng) +
+             .18*periodic_noise(size, 61, rng))
+    grass_region = smoothstep(np.clip((patch - .29) / .48, 0.0, 1.0))
+    grass_region = np.clip(grass_region * (.88 + fine*.22), 0.0, 1.0)
+    moss = np.empty_like(albedo)
+    moss[..., 0] = .052 + macro*.018 + fine*.010
+    moss[..., 1] = .135 + macro*.045 + fine*.030
+    moss[..., 2] = .026 + fine*.018
+    base_blend = np.clip(grass_region*.52, 0.0, .58)[..., None]
+    albedo = albedo*(1.0-base_blend) + moss*base_blend
+
+    # Tiny mineral grains and pebbly flecks remain visible through the grass.
+    pebble = np.clip((micro-.89)*5.5, 0.0, .28) * (1.0-grass_region*.42)
+    pebble_rgb = np.array([.205, .185, .145], dtype=np.float32)
+    albedo = albedo*(1.0-pebble[..., None]) + pebble_rgb*pebble[..., None]
+
+    # Paint thousands of narrow, tapered blades into the color/height maps.
+    # Each blade is periodically copied across image borders.
+    blade_mask = np.zeros((size, size), dtype=np.float32)
+    palette = np.array([
+        [.030, .095, .020],  # deep shade
+        [.045, .155, .028],  # forest green
+        [.075, .225, .040],  # fresh green
+        [.125, .285, .060],  # sunlit tips
+        [.145, .185, .040],  # olive blades
+        [.205, .205, .065],  # a few dry blades
+    ], dtype=np.float32)
+    blade_count = max(1800, int((size/2048.0)**2 * 7800))
+    for blade_index in range(blade_count):
+        bx = float(rng.uniform(0, size))
+        by = float(rng.uniform(0, size))
+        ix, iy = int(bx) % size, int(by) % size
+        local_grass = float(grass_region[iy, ix])
+        if rng.random() > (0.035 + .965*local_grass):
+            continue
+
+        length = float(rng.uniform(size*.006, size*.019))
+        angle = float(rng.uniform(0.0, 2.0*np.pi))
+        dx, dy = np.cos(angle), np.sin(angle)
+        curve = float(rng.uniform(-1.0, 1.0) * length * .12)
+        width = float(rng.uniform(1.2, 2.6))
+        ex, ey = bx + dx*length, by + dy*length
+        min_x, max_x = min(bx, ex)-width-2, max(bx, ex)+width+2
+        min_y, max_y = min(by, ey)-width-2, max(by, ey)+width+2
+        blade_color = palette[int(rng.integers(0, len(palette)))]
+        blade_color = np.clip(blade_color + rng.normal(0.0, .006, 3), 0.0, 1.0)
+
+        for ox in (-size, 0, size):
+            if max_x+ox < 0 or min_x+ox >= size:
+                continue
+            x0 = max(0, int(np.floor(min_x+ox)))
+            x1 = min(size, int(np.ceil(max_x+ox))+1)
+            if x1 <= x0:
+                continue
+            gx = np.arange(x0, x1, dtype=np.float32)[None, :] - ox
+            for oy in (-size, 0, size):
+                if max_y+oy < 0 or min_y+oy >= size:
+                    continue
+                y0 = max(0, int(np.floor(min_y+oy)))
+                y1 = min(size, int(np.ceil(max_y+oy))+1)
+                if y1 <= y0:
+                    continue
+                gy = np.arange(y0, y1, dtype=np.float32)[:, None] - oy
+                t = np.clip(((gx-bx)*dx + (gy-by)*dy) / max(length*length, 1e-6), 0.0, 1.0)
+                bend = np.sin(np.pi*t)*curve
+                axis_x = bx + dx*length*t - dy*bend
+                axis_y = by + dy*length*t + dx*bend
+                dist = np.sqrt((gx-axis_x)**2 + (gy-axis_y)**2)
+                taper = width*(1.0-.76*t)
+                alpha = np.clip((taper + .72 - dist) / 1.25, 0.0, 1.0)
+                if float(alpha.max()) <= 0.0:
+                    continue
+                region = albedo[y0:y1, x0:x1, :]
+                region[:] = region*(1.0-alpha[..., None]) + blade_color[None, None, :]*alpha[..., None]
+                bm = blade_mask[y0:y1, x0:x1]
+                bm[:] = np.maximum(bm, alpha)
+
+    height = np.clip(height + blade_mask*.105, 0.0, 1.0)
+    rough = np.clip(.84 + (mid-.5)*.12 + (fine-.5)*.09 + (grain-.5)*.045 +
+                    grass_region*.035 + blade_mask*.025, .66, .99).astype(np.float32)
+
+    # Subtle texture-space cavity estimate; not ray-traced geometry AO.
     near = (np.roll(height,3,0)+np.roll(height,-3,0)+np.roll(height,3,1)+np.roll(height,-3,1)+
             np.roll(height,6,0)+np.roll(height,-6,0)+np.roll(height,6,1)+np.roll(height,-6,1))*.125
-    ao = np.clip(1.0 - np.maximum(near-height, 0)*1.75, .78, 1.0).astype(np.float32)
+    ao = np.clip(1.0 - np.maximum(near-height, 0)*1.75, .76, 1.0).astype(np.float32)
 
-    # Tangent-space OpenGL normal derived from the periodic height field.
+    # Tangent-space OpenGL normal from the combined soil and blade height.
     dx = (np.roll(height,-1,1)-np.roll(height,1,1))*.5
     dy = (np.roll(height,-1,0)-np.roll(height,1,0))*.5
-    scale = size * .035 / TILE_SIZE_METERS
+    scale = size * .028 / TILE_SIZE_METERS
     nx, ny, nz = -dx*scale, -dy*scale, np.ones_like(dx)
     inv = 1.0 / np.sqrt(nx*nx + ny*ny + nz*nz)
     normal = np.empty((size,size,3), dtype=np.float32)
     normal[...,0], normal[...,1], normal[...,2] = nx*inv*.5+.5, ny*inv*.5+.5, nz*inv*.5+.5
     orm = np.empty((size,size,3), dtype=np.float32)
     orm[...,0], orm[...,1], orm[...,2] = ao, rough, 0.0
-    return {"albedo":albedo, "normal":normal, "roughness":rough, "ao":ao, "orm":orm, "height":height}
+    return {"albedo":albedo, "normal":normal, "roughness":rough, "ao":ao,
+            "orm":orm, "height":height, "grass_region":grass_region}
 
 def downsample2(a):
     h,w = a.shape[:2]
