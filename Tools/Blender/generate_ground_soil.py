@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Ground Soil PBR Generator for Blender 4.2+.
+
+Generates seamless compacted-soil PBR image maps from periodic multi-scale
+noise, creates a Blender Principled material and 2 x 2 m UV test tile, writes a
+Godot StandardMaterial3D resource, a 3x3 preview and seam diagnostics.
+
+Run:
+  blender --background --factory-startup --python generate_ground_soil.py -- --output ./Materials-Textures/Ground_Soil --resolution 2048
+
+Requires NumPy bundled with the official Blender distribution.
+"""
+from __future__ import annotations
+import argparse, json, sys, time
+from pathlib import Path
+
+try:
+    import bpy
+except Exception as exc:
+    raise SystemExit("Run this script with Blender: blender --python generate_ground_soil.py") from exc
+try:
+    import numpy as np
+except Exception as exc:
+    raise SystemExit("NumPy is unavailable. Use an official Blender 4.2+ build with NumPy.") from exc
+
+VERSION = "1.1.0"
+COLLECTION_NAME = "GROUND_SOIL_GENERATOR"
+MATERIAL_NAME = "M_Ground_Soil"
+TILE_SIZE_METERS = 2.0
+
+def parse_args():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    p = argparse.ArgumentParser(description="Generate seamless Ground Soil PBR maps")
+    p.add_argument("--output", default="./Materials-Textures/Ground_Soil")
+    p.add_argument("--resolution", type=int, default=2048, choices=(1024, 2048, 4096))
+    p.add_argument("--seed", type=int, default=731942)
+    p.add_argument("--skip-blend-save", action="store_true")
+    return p.parse_args(argv)
+
+def smoothstep(t):
+    return t * t * (3.0 - 2.0 * t)
+
+def periodic_noise(size, cells, rng):
+    """Wrapped 2D value noise: lattice indices repeat exactly at UV 0/1."""
+    grid = rng.random((cells, cells), dtype=np.float32)
+    q = np.arange(size, dtype=np.float32) * (float(cells) / size)
+    i0 = np.floor(q).astype(np.int32) % cells
+    f = smoothstep(q - np.floor(q)).astype(np.float32)
+    i1 = (i0 + 1) % cells
+    u, v = f[None, :], f[:, None]
+    a = grid[i0[:, None], i0[None, :]]
+    b = grid[i0[:, None], i1[None, :]]
+    c = grid[i1[:, None], i0[None, :]]
+    d = grid[i1[:, None], i1[None, :]]
+    top = a + (b - a) * u
+    bot = c + (d - c) * u
+    return (top + (bot - top) * v).astype(np.float32, copy=False)
+
+def normalize01(a):
+    lo, hi = float(a.min()), float(a.max())
+    return np.full_like(a, .5) if hi - lo < 1e-8 else ((a - lo) / (hi - lo)).astype(np.float32)
+
+def build_fields(size, seed):
+    rng = np.random.default_rng(seed)
+    print(f"[Ground Soil] Building {size}x{size} periodic fields...")
+    macro = periodic_noise(size, 5, rng)
+    mid = periodic_noise(size, 15, rng)
+    clump = periodic_noise(size, 38, rng)
+    fine = periodic_noise(size, 112, rng)
+    grain = periodic_noise(size, 280, rng)
+    micro = periodic_noise(size, 560, rng)
+
+    height = .33*macro + .25*mid + .19*clump + .13*fine + .07*grain + .03*micro
+    height = np.clip(.43 + (normalize01(height) - .5)*.34, 0, 1).astype(np.float32)
+
+    variation = ((macro-.5)*.095 + (mid-.5)*.075 + (clump-.5)*.055 +
+                 (fine-.5)*.028 + (grain-.5)*.018)
+    flecks = np.clip((grain-.70)*2.0, 0, 1)
+    dark_grit = np.clip((micro-.76)*2.6, 0, 1)
+    albedo = np.empty((size, size, 3), dtype=np.float32)
+    albedo[..., 0] = .295 + variation*1.08 + flecks*.018 - dark_grit*.010
+    albedo[..., 1] = .188 + variation*.82 + flecks*.010 - dark_grit*.008
+    albedo[..., 2] = .112 + variation*.60 + flecks*.004 - dark_grit*.006
+    np.clip(albedo, .025, .85, out=albedo)
+
+    rough = np.clip(.84 + (mid-.5)*.12 + (fine-.5)*.09 + (grain-.5)*.045, .66, .98).astype(np.float32)
+    # Subtle texture-space cavity estimate; not a ray-traced geometry AO bake.
+    near = (np.roll(height,3,0)+np.roll(height,-3,0)+np.roll(height,3,1)+np.roll(height,-3,1)+
+            np.roll(height,6,0)+np.roll(height,-6,0)+np.roll(height,6,1)+np.roll(height,-6,1))*.125
+    ao = np.clip(1.0 - np.maximum(near-height, 0)*1.75, .78, 1.0).astype(np.float32)
+
+    # Tangent-space OpenGL normal derived from the periodic height field.
+    dx = (np.roll(height,-1,1)-np.roll(height,1,1))*.5
+    dy = (np.roll(height,-1,0)-np.roll(height,1,0))*.5
+    scale = size * .035 / TILE_SIZE_METERS
+    nx, ny, nz = -dx*scale, -dy*scale, np.ones_like(dx)
+    inv = 1.0 / np.sqrt(nx*nx + ny*ny + nz*nz)
+    normal = np.empty((size,size,3), dtype=np.float32)
+    normal[...,0], normal[...,1], normal[...,2] = nx*inv*.5+.5, ny*inv*.5+.5, nz*inv*.5+.5
+    orm = np.empty((size,size,3), dtype=np.float32)
+    orm[...,0], orm[...,1], orm[...,2] = ao, rough, 0.0
+    return {"albedo":albedo, "normal":normal, "roughness":rough, "ao":ao, "orm":orm, "height":height}
+
+def downsample2(a):
+    h,w = a.shape[:2]
+    if a.ndim == 2:
+        return a.reshape(h//2,2,w//2,2).mean(axis=(1,3)).astype(np.float32)
+    return a.reshape(h//2,2,w//2,2,a.shape[2]).mean(axis=(1,3)).astype(np.float32)
+
+def save_image(name, array, path, color_space="Non-Color", fmt="PNG", depth="8"):
+    h,w = array.shape[:2]
+    img = bpy.data.images.new(name, width=w, height=h, alpha=False, float_buffer=(fmt=="OPEN_EXR"))
+    try: img.colorspace_settings.name = color_space
+    except Exception: pass
+    img.filepath_raw = str(path)
+    img.file_format = fmt
+    if fmt == "PNG":
+        img.color_mode = "RGB"
+        img.color_depth = depth
+    else:
+        img.color_mode = "BW"
+        img.color_depth = "32"
+    pixels = np.flipud(array).astype(np.float32, copy=False)
+    img.pixels.foreach_set(pixels.reshape(-1))
+    img.save()
+    return img
+
+def save_map_set(folder, suffix, f):
+    folder.mkdir(parents=True, exist_ok=True)
+    maps = {}
+    maps["albedo"] = save_image("Soil_Albedo_"+suffix, f["albedo"], folder/f"Soil_Albedo_{suffix}.png", "sRGB")
+    maps["normal"] = save_image("Soil_Normal_GL_"+suffix, f["normal"], folder/f"Soil_Normal_GL_{suffix}.png")
+    maps["roughness"] = save_image("Soil_Roughness_"+suffix, f["roughness"], folder/f"Soil_Roughness_{suffix}.png")
+    maps["ao"] = save_image("Soil_AO_"+suffix, f["ao"], folder/f"Soil_AO_{suffix}.png")
+    maps["orm"] = save_image("Soil_ORM_"+suffix, f["orm"], folder/f"Soil_ORM_{suffix}.png")
+    maps["height"] = save_image("Soil_Height_"+suffix, f["height"], folder/f"Soil_Height_{suffix}.png", depth="16")
+    if suffix == "2K":
+        save_image("Soil_Height_Master", f["height"], folder/"Soil_Height_Master.exr", fmt="OPEN_EXR")
+    return maps
+
+def build_material(maps):
+    mat = bpy.data.materials.get(MATERIAL_NAME) or bpy.data.materials.new(MATERIAL_NAME)
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial"); out.location = (620,80)
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (350,80)
+    links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    def tex(img, label, loc):
+        n = nodes.new("ShaderNodeTexImage"); n.image=img; n.label=label
+        n.location=loc; n.extension="REPEAT"; return n
+    al = tex(maps["albedo"], "Albedo / sRGB", (-600,260))
+    ro = tex(maps["roughness"], "Roughness / Non-Color", (-600,30))
+    no = tex(maps["normal"], "Normal OpenGL / Non-Color", (-600,-220))
+    links.new(al.outputs["Color"], bsdf.inputs["Base Color"])
+    links.new(ro.outputs["Color"], bsdf.inputs["Roughness"])
+    nm = nodes.new("ShaderNodeNormalMap"); nm.location=(-120,-220); nm.space="TANGENT"
+    links.new(no.outputs["Color"], nm.inputs["Color"])
+    links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+    bsdf.inputs["Metallic"].default_value = 0.0
+    mat.diffuse_color = (.30,.19,.11,1)
+    return mat
+
+def make_test_tile(mat):
+    old = bpy.data.collections.get(COLLECTION_NAME)
+    if old:
+        for obj in list(old.objects): bpy.data.objects.remove(obj, do_unlink=True)
+        for scene in bpy.data.scenes:
+            if old.name in scene.collection.children: scene.collection.children.unlink(old)
+        bpy.data.collections.remove(old)
+    coll = bpy.data.collections.new(COLLECTION_NAME)
+    bpy.context.scene.collection.children.link(coll)
+    mesh = bpy.data.meshes.new("Ground_Soil_Tile_Mesh")
+    mesh.from_pydata([(-1,-1,0),(1,-1,0),(1,1,0),(-1,1,0)], [], [(0,1,2,3)])
+    mesh.update()
+    uv = mesh.uv_layers.new(name="UVMap")
+    for poly in mesh.polygons:
+        for li in poly.loop_indices:
+            co = mesh.vertices[mesh.loops[li].vertex_index].co
+            uv.data[li].uv = ((co.x+1)*.5, (co.y+1)*.5)
+    obj = bpy.data.objects.new("Ground_Soil_Tile_2m", mesh)
+    coll.objects.link(obj); obj.data.materials.append(mat)
+    obj["tile_size_m"] = TILE_SIZE_METERS
+    return obj
+
+def write_godot(folder, suffix):
+    godot = folder/"Godot"; godot.mkdir(parents=True, exist_ok=True)
+    s = f"""[gd_resource type="StandardMaterial3D" load_steps=5 format=3]
+
+[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Soil/Textures/{suffix}/Soil_Albedo_{suffix}.png" id="1_albedo"]
+[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Soil/Textures/{suffix}/Soil_Roughness_{suffix}.png" id="2_rough"]
+[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Soil/Textures/{suffix}/Soil_Normal_GL_{suffix}.png" id="3_normal"]
+[ext_resource type="Texture2D" path="res://Materials-Textures/Ground_Soil/Textures/{suffix}/Soil_AO_{suffix}.png" id="4_ao"]
+
+[resource]
+resource_name = "M_Ground_Soil"
+metallic = 0.0
+roughness = 1.0
+albedo_texture = ExtResource("1_albedo")
+roughness_texture = ExtResource("2_rough")
+normal_enabled = true
+normal_scale = 0.7
+normal_texture = ExtResource("3_normal")
+ao_enabled = true
+ao_light_affect = 0.35
+ao_texture = ExtResource("4_ao")
+uv1_scale = Vector3(1, 1, 1)
+"""
+    (godot/"M_Ground_Soil.tres").write_text(s, encoding="utf-8")
+
+def write_preview(folder, fields):
+    preview = folder/"Preview"; preview.mkdir(parents=True, exist_ok=True)
+    tiled = np.tile(fields["albedo"], (3,3,1))
+    img = save_image("Soil_Tile_3x3_Preview", tiled, preview/"Soil_Tile_3x3.png", "sRGB")
+    bpy.data.images.remove(img)
+    a = fields["albedo"]
+    report = {
+        "generator_version": VERSION, "resolution": int(a.shape[0]), "tile_size_m": TILE_SIZE_METERS,
+        "method": "periodic multi-scale value noise with wrapped lattice coordinates",
+        "continuity_check": {
+            "periodic_lattice_wrap": True,
+            "edge_pixel_mean_abs_delta_albedo": float(np.abs(a[:,0,:]-a[:,-1,:]).mean()),
+            "edge_pixel_max_abs_delta_albedo": float(np.abs(a[:,0,:]-a[:,-1,:]).max()),
+            "note": "Edge texels are neighboring samples, not duplicated border texels; inspect the 3x3 preview."
+        },
+        "maps": ["Albedo","Normal_GL","Roughness","AO_approximation","ORM","Height_16bit_PNG","Height_Master_EXR"],
+        "limitations": ["AO is an approximation, not ray-traced geometry AO.",
+                        "Maps are synthesized into images; Cycles bake operator is not required.",
+                        "Visual seam approval requires reviewing the 3x3 preview in the target renderer."]
+    }
+    (preview/"seam_report.json").write_text(json.dumps(report,indent=2), encoding="utf-8")
+
+def main():
+    args = parse_args()
+    if bpy.app.version < (4,2,0): raise SystemExit(f"Blender 4.2+ required; found {bpy.app.version_string}")
+    if args.resolution == 4096: print("[Ground Soil] 4K may require several GB of RAM.")
+    output = Path(args.output).expanduser().resolve()
+    suffix = f"{args.resolution//1024}K"
+    folder = output/"Textures"/suffix
+    folder.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+    fields = build_fields(args.resolution, args.seed)
+    maps = save_map_set(folder, suffix, fields)
+    # Also write a half-resolution set for lighter browser builds.
+    if args.resolution > 1024:
+        lower = {k:downsample2(v) for k,v in fields.items()}
+        lower_suffix = "1K" if args.resolution == 2048 else "2K"
+        save_map_set(output/"Textures"/lower_suffix, lower_suffix, lower)
+        del lower
+    godot_suffix = suffix if args.resolution == 1024 else ("2K" if args.resolution == 4096 else "2K")
+    if args.resolution == 1024: godot_suffix = "1K"
+    write_godot(output, godot_suffix)
+    mat = build_material(maps)
+    make_test_tile(mat)
+    write_preview(output, fields)
+    (output/"README_GENERATED.txt").write_text(
+        f"Ground Soil PBR Generator {VERSION}\\nResolution: {args.resolution}\\nTile: 2 x 2 m\\n"
+        "Maps: Albedo, tangent-space OpenGL Normal, Roughness, AO approximation, ORM, Height PNG 16-bit and EXR master.\\n"
+        "Review Preview/Soil_Tile_3x3.png and Preview/seam_report.json before production use.\\n",
+        encoding="utf-8")
+    if not args.skip_blend_save:
+        blend = output/"Blender"/"Ground_Soil.blend"
+        blend.parent.mkdir(parents=True, exist_ok=True)
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend))
+    print(f"[Ground Soil] Done in {time.time()-started:.1f}s. Output: {output}")
+
+if __name__ == "__main__":
+    main()
