@@ -23,7 +23,7 @@ try:
 except Exception as exc:
     raise SystemExit("NumPy is unavailable. Use an official Blender 4.2+ build with NumPy.") from exc
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 COLLECTION_NAME = "GROUND_SOIL_GENERATOR"
 MATERIAL_NAME = "M_Ground_Soil"
 TILE_SIZE_METERS = 2.0
@@ -153,12 +153,21 @@ def save_image(name, array, path, color_space="Non-Color", fmt="PNG", depth="8")
     elif fmt == "OPEN_EXR":
         # Blender's Image.save() supports OpenEXR, while PNG output above
         # is written directly to avoid removed Image.color_mode properties.
-        img = bpy.data.images.new(name, width=w, height=h, alpha=False, float_buffer=True)
+        # Blender Image.pixels stores RGBA values per pixel, even when
+        # alpha output is disabled. Pass exactly 4 floats per pixel.
+        img = bpy.data.images.new(name, width=w, height=h, alpha=True, float_buffer=True)
         pixels = np.asarray(array, dtype=np.float32)
         if pixels.ndim == 2:
             pixels = np.repeat(pixels[..., None], 3, axis=2)
-        pixels = np.flipud(pixels).reshape(-1)
-        img.pixels.foreach_set(pixels)
+        elif pixels.ndim != 3 or pixels.shape[2] != 3:
+            raise ValueError("Unsupported EXR array shape: " + str(pixels.shape))
+        pixels = np.flipud(pixels)
+        rgba = np.ones((h, w, 4), dtype=np.float32)
+        rgba[..., :3] = pixels
+        expected = w * h * 4
+        if rgba.size != expected:
+            raise ValueError("EXR pixel buffer has " + str(rgba.size) + " values; expected " + str(expected))
+        img.pixels.foreach_set(rgba.reshape(-1))
         img.filepath_raw = str(path)
         img.file_format = "OPEN_EXR"
         img.save()
