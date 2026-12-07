@@ -65,7 +65,9 @@ Latest generator downloaded: VERSION = 2.4.2
 PASS: BAT updater downloaded VERSION 2.4.2 and the downloaded file matches GitHub exactly.
 ```
 
-Actions run: https://github.com/m73477656-spec/game-3d-assets./actions
+Successful version 2.4.2 run: https://github.com/m73477656-spec/game-3d-assets./actions/runs/47879214708
+
+Workflow runs: https://github.com/m73477656-spec/game-3d-assets./actions
 
 ## What the test proves — and what it does not
 
