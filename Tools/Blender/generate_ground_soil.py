@@ -11,7 +11,7 @@ Run:
 Requires NumPy bundled with the official Blender distribution.
 """
 from __future__ import annotations
-import argparse, json, sys, time
+import argparse, binascii, json, struct, sys, time, traceback, zlib
 from pathlib import Path
 
 try:
@@ -23,7 +23,7 @@ try:
 except Exception as exc:
     raise SystemExit("NumPy is unavailable. Use an official Blender 4.2+ build with NumPy.") from exc
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 COLLECTION_NAME = "GROUND_SOIL_GENERATOR"
 MATERIAL_NAME = "M_Ground_Soil"
 TILE_SIZE_METERS = 2.0
@@ -107,26 +107,68 @@ def downsample2(a):
         return a.reshape(h//2,2,w//2,2).mean(axis=(1,3)).astype(np.float32)
     return a.reshape(h//2,2,w//2,2,a.shape[2]).mean(axis=(1,3)).astype(np.float32)
 
-def save_image(name, array, path, color_space="Non-Color", fmt="PNG", depth="8"):
-    h,w = array.shape[:2]
-    img = bpy.data.images.new(name, width=w, height=h, alpha=True, float_buffer=(fmt=="OPEN_EXR"))
-    try: img.colorspace_settings.name = color_space
-    except Exception: pass
-    img.filepath_raw = str(path)
-    img.file_format = fmt
-    if fmt == "PNG":
-        img.color_mode = "RGB"
-        img.color_depth = depth
+def png_chunk(tag, data):
+    return (struct.pack(">I", len(data)) + tag + data +
+            struct.pack(">I", binascii.crc32(tag + data) & 0xffffffff))
+
+def write_png(path, array, bit_depth=8, srgb_encode=False):
+    """Write standards-compliant 8/16-bit PNG without Blender image-format settings."""
+    arr = np.asarray(array, dtype=np.float32)
+    if arr.ndim == 2:
+        color_type = 0  # grayscale
+    elif arr.ndim == 3 and arr.shape[2] == 3:
+        color_type = 2  # RGB
     else:
-        img.color_mode = "BW"
-        img.color_depth = "32"
-    pixels = np.flipud(array).astype(np.float32, copy=False)
-    if pixels.ndim == 2:
-        pixels = np.repeat(pixels[..., None], 3, axis=2)
-    rgba = np.ones((h, w, 4), dtype=np.float32)
-    rgba[..., :3] = pixels
-    img.pixels.foreach_set(rgba.reshape(-1))
-    img.save()
+        raise ValueError(f"Unsupported PNG array shape: {arr.shape}")
+    h, w = arr.shape[:2]
+    arr = np.clip(arr, 0.0, 1.0)
+    if srgb_encode:
+        arr = np.where(arr <= 0.0031308, arr * 12.92,
+                       1.055 * np.power(arr, 1.0 / 2.4) - 0.055)
+    if bit_depth == 16:
+        packed = np.rint(arr * 65535.0).astype(">u2", copy=False)
+    elif bit_depth == 8:
+        packed = np.rint(arr * 255.0).astype(np.uint8)
+    else:
+        raise ValueError("PNG bit depth must be 8 or 16")
+    # PNG scanlines are stored top-to-bottom. Filter 0 = None.
+    raw = b"".join(b"\x00" + packed[y].tobytes() for y in range(h))
+    ihdr = struct.pack(">IIBBBBB", w, h, bit_depth, color_type, 0, 0, 0)
+    png = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) +
+           png_chunk(b"IDAT", zlib.compress(raw, 6)) + png_chunk(b"IEND", b""))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+
+def save_image(name, array, path, color_space="Non-Color", fmt="PNG", depth="8"):
+    h, w = array.shape[:2]
+    old = bpy.data.images.get(name)
+    if old:
+        bpy.data.images.remove(old, do_unlink=True)
+
+    if fmt == "PNG":
+        write_png(path, array, 16 if depth == "16" else 8,
+                  srgb_encode=(color_space == "sRGB"))
+        img = bpy.data.images.load(str(path), check_existing=False)
+        img.name = name
+    elif fmt == "OPEN_EXR":
+        # Blender's Image.save() supports OpenEXR, while PNG output above
+        # is written directly to avoid removed Image.color_mode properties.
+        img = bpy.data.images.new(name, width=w, height=h, alpha=False, float_buffer=True)
+        pixels = np.asarray(array, dtype=np.float32)
+        if pixels.ndim == 2:
+            pixels = np.repeat(pixels[..., None], 3, axis=2)
+        pixels = np.flipud(pixels).reshape(-1)
+        img.pixels.foreach_set(pixels)
+        img.filepath_raw = str(path)
+        img.file_format = "OPEN_EXR"
+        img.save()
+    else:
+        raise ValueError(f"Unsupported image format: {fmt}")
+
+    try:
+        img.colorspace_settings.name = color_space
+    except Exception:
+        pass
     return img
 
 def save_map_set(folder, suffix, f):
@@ -172,6 +214,11 @@ def make_test_tile(mat):
         for scene in bpy.data.scenes:
             if old.name in scene.collection.children: scene.collection.children.unlink(old)
         bpy.data.collections.remove(old)
+    # The launcher starts Blender with the factory scene; remove its default
+    # cube/camera/light so the generated material tile is what the user sees.
+    for obj in list(bpy.context.scene.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+
     coll = bpy.data.collections.new(COLLECTION_NAME)
     bpy.context.scene.collection.children.link(coll)
     mesh = bpy.data.meshes.new("Ground_Soil_Tile_Mesh")
@@ -185,6 +232,15 @@ def make_test_tile(mat):
     obj = bpy.data.objects.new("Ground_Soil_Tile_2m", mesh)
     coll.objects.link(obj); obj.data.materials.append(mat)
     obj["tile_size_m"] = TILE_SIZE_METERS
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            if area.type == "VIEW_3D":
+                space = area.spaces.active
+                space.region_3d.view_location = (0.0, 0.0, 0.0)
+                space.region_3d.view_distance = 3.6
+                space.shading.type = "MATERIAL"
     return obj
 
 def write_godot(folder, suffix):
@@ -217,8 +273,7 @@ def write_preview(folder, fields):
     step = max(1, fields["albedo"].shape[0] // 512)
     sample = fields["albedo"][::step, ::step, :]
     tiled = np.tile(sample, (3,3,1))
-    img = save_image("Soil_Tile_3x3_Preview", tiled, preview/"Soil_Tile_3x3.png", "sRGB")
-    bpy.data.images.remove(img)
+    write_png(preview/"Soil_Tile_3x3.png", tiled, bit_depth=8, srgb_encode=True)
     a = fields["albedo"]
     report = {
         "generator_version": VERSION, "resolution": int(a.shape[0]), "tile_size_m": TILE_SIZE_METERS,
@@ -244,6 +299,11 @@ def main():
     suffix = f"{args.resolution//1024}K"
     folder = output/"Textures"/suffix
     folder.mkdir(parents=True, exist_ok=True)
+    success_marker = output/"GENERATION_OK.txt"
+    failure_marker = output/"GENERATION_FAILED.txt"
+    for marker in (success_marker, failure_marker):
+        try: marker.unlink()
+        except FileNotFoundError: pass
     started = time.time()
     fields = build_fields(args.resolution, args.seed)
     maps = save_map_set(folder, suffix, fields)
@@ -269,7 +329,22 @@ def main():
         blend.parent.mkdir(parents=True, exist_ok=True)
         bpy.ops.file.pack_all()
         bpy.ops.wm.save_as_mainfile(filepath=str(blend))
+    success_marker.write_text(f"Ground Soil {VERSION} generated successfully.\\nResolution: {args.resolution}\\n", encoding="utf-8")
     print(f"[Ground Soil] Done in {time.time()-started:.1f}s. Output: {output}")
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        print(f"[Ground Soil] FATAL ERROR: {exc}", file=sys.stderr)
+        traceback.print_exc()
+        try:
+            args = parse_args()
+            out = Path(args.output).expanduser().resolve()
+            out.mkdir(parents=True, exist_ok=True)
+            (out/"GENERATION_FAILED.txt").write_text(
+                f"Ground Soil {VERSION} failed: {exc}\nSee Blender console output for details.\n",
+                encoding="utf-8")
+        except Exception:
+            pass
+        raise
