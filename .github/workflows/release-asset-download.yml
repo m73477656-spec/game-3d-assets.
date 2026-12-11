@@ -1,0 +1,162 @@
+name: Release asset download bridge
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag to download from"
+        required: true
+        default: "3assets50kfasecount"
+        type: string
+      asset_name:
+        description: "Exact asset filename in that release"
+        required: true
+        default: "3d.assets.zip"
+        type: string
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/release-asset-download.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/release-asset-download.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  download-release-asset:
+    name: Download release asset and publish short-lived artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download and verify the requested public release asset
+        env:
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.inputs.tag_name || '3assets50kfasecount' }}
+          RELEASE_ASSET: ${{ github.event.inputs.asset_name || '3d.assets.zip' }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen
+
+          repository = os.environ["REPOSITORY"]
+          tag_name = os.environ["RELEASE_TAG"]
+          asset_name = os.environ["RELEASE_ASSET"]
+
+          if not repository or "/" not in repository:
+              raise SystemExit("Invalid repository context.")
+          if not tag_name.strip():
+              raise SystemExit("Release tag cannot be empty.")
+          if not asset_name.strip() or Path(asset_name).name != asset_name:
+              raise SystemExit("Asset name must be an exact filename, not a path.")
+
+          api_url = (
+              f"https://api.github.com/repos/{repository}/releases/tags/"
+              f"{quote(tag_name, safe='')}"
+          )
+          api_request = Request(
+              api_url,
+              headers={
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "game-3d-assets-release-download-bridge",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              },
+          )
+
+          with urlopen(api_request, timeout=30) as response:
+              release = json.load(response)
+
+          matching_assets = [
+              asset for asset in release.get("assets", [])
+              if asset.get("name") == asset_name
+          ]
+          if len(matching_assets) != 1:
+              available = ", ".join(
+                  asset.get("name", "<unnamed>")
+                  for asset in release.get("assets", [])
+              )
+              raise SystemExit(
+                  f"Expected exactly one asset named {asset_name!r}; "
+                  f"available assets: {available or '<none>'}"
+              )
+
+          asset = matching_assets[0]
+          expected_size = int(asset.get("size", 0))
+          max_size = 450 * 1024 * 1024
+          if expected_size <= 0 or expected_size > max_size:
+              raise SystemExit(
+                  f"Asset size {expected_size} bytes is outside the allowed "
+                  f"range (1..{max_size} bytes)."
+              )
+
+          destination_dir = Path("downloaded-assets")
+          destination_dir.mkdir(parents=True, exist_ok=True)
+          destination = destination_dir / asset_name
+          digest = hashlib.sha256()
+          downloaded = 0
+
+          download_request = Request(
+              asset["browser_download_url"],
+              headers={"User-Agent": "game-3d-assets-release-download-bridge"},
+          )
+          with urlopen(download_request, timeout=60) as response:
+              with destination.open("wb") as output:
+                  while True:
+                      chunk = response.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      downloaded += len(chunk)
+                      if downloaded > expected_size or downloaded > max_size:
+                          raise SystemExit("Download exceeded the expected asset size.")
+                      output.write(chunk)
+                      digest.update(chunk)
+
+          actual_sha256 = digest.hexdigest()
+          if downloaded != expected_size:
+              destination.unlink(missing_ok=True)
+              raise SystemExit(
+                  f"Incomplete download: expected {expected_size} bytes, "
+                  f"received {downloaded} bytes."
+              )
+
+          expected_digest = asset.get("digest") or ""
+          if expected_digest.startswith("sha256:"):
+              expected_sha256 = expected_digest.split(":", 1)[1].lower()
+              if actual_sha256.lower() != expected_sha256:
+                  destination.unlink(missing_ok=True)
+                  raise SystemExit("SHA-256 verification failed.")
+
+          manifest = {
+              "repository": repository,
+              "release_tag": tag_name,
+              "asset_name": asset_name,
+              "size_bytes": downloaded,
+              "sha256": actual_sha256,
+              "github_digest": expected_digest or None,
+          }
+          (destination_dir / "asset-manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n",
+              encoding="utf-8",
+          )
+
+          print(json.dumps(manifest, indent=2))
+          print("PASS: release asset downloaded and integrity-checked.")
+
+          PY
+
+      - name: Upload as a short-lived workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ github.run_id }}
+          path: downloaded-assets/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
